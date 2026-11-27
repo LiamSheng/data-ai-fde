@@ -10,7 +10,15 @@ from agent_service.router import MAX_MESSAGE_CHARS, ScopeQuestion, ScopeRouter
 
 QUESTION = ScopeQuestion.load()
 SETTINGS = Settings(
-    explabs_api_key="test", router_model="clef:free", router_timeout_s=5, scope_threshold=0.5
+    explabs_api_key="test",
+    router_model="clef:free",
+    router_timeout_s=5,
+    scope_threshold=0.5,
+    siliconflow_api_key="test",
+    siliconflow_base_url="https://llm.test/v1",
+    llm_model="m",
+    llm_free_model="",
+    llm_timeout_s=5,
 )
 
 

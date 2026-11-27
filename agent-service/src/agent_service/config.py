@@ -27,6 +27,12 @@ class Settings:
     router_model: str
     router_timeout_s: float
     scope_threshold: float
+    siliconflow_api_key: str
+    siliconflow_base_url: str
+    llm_model: str
+    # Experiential's free pool model id for the same LLM; empty disables that tier.
+    llm_free_model: str
+    llm_timeout_s: float
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -40,4 +46,13 @@ class Settings:
             router_model=os.environ.get("ROUTER_MODEL", "clef:free"),
             router_timeout_s=float(os.environ.get("ROUTER_TIMEOUT_S", "5")),
             scope_threshold=threshold,
+            # SiliconFlow is the tier that must always exist: required, so a missing
+            # key stops startup instead of surfacing when the free pool runs out.
+            siliconflow_api_key=_required("SILICONFLOW_API_KEY"),
+            siliconflow_base_url=os.environ.get(
+                "SILICONFLOW_BASE_URL", "https://api.siliconflow.cn/v1"
+            ),
+            llm_model=os.environ.get("LLM_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash"),
+            llm_free_model=os.environ.get("LLM_FREE_MODEL", "").strip(),
+            llm_timeout_s=float(os.environ.get("LLM_TIMEOUT_S", "30")),
         )
