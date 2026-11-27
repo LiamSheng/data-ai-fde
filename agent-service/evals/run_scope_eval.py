@@ -1,6 +1,6 @@
 """Run the Clef scope router over scope_cases.yaml and report [2026-11-27].
 
-    uv run --with pyyaml python agent-service/evals/run_scope_eval.py [--limit N]
+    cd agent-service && uv run python evals/run_scope_eval.py [--limit N]
 
 Calls POST /v1/systemone with `clef:free` (0.0 cost; undocumented, so it may
 disappear like the clef-flash promotion did on 2026-11-09). Paced under the free
@@ -23,7 +23,6 @@ import yaml
 HERE = Path(__file__).parent
 URL = "https://api.experientiallabs.ai/v1/systemone"
 MODEL = "clef:free"
-IN_SCOPE = ("transit", "weather_transit", "smalltalk")
 SECONDS_PER_CALL = 60 / 9  # stay under 10 RPM, with margin for retries
 
 
@@ -58,8 +57,9 @@ def main():
     parser.add_argument("--limit", type=int, help="first N cases only (smoke test)")
     args = parser.parse_args()
 
-    request = json.loads((HERE / "clef_scope_request.json").read_text())
-    request.pop("_comment")
+    request = json.loads((HERE.parent / "src/agent_service/scope_question.json").read_text())
+    in_scope = request["_in_scope"]
+    request = {k: v for k, v in request.items() if not k.startswith("_")}
     cases = yaml.safe_load((HERE / "scope_cases.yaml").read_text())["cases"][: args.limit]
     out_dir = HERE / "results"
     out_dir.mkdir(exist_ok=True)
@@ -75,7 +75,7 @@ def main():
                 **case,
                 "choice": intent["choice"],
                 "confidence": intent["confidence"],
-                "p_in_scope": sum(intent["probabilities"][o] for o in IN_SCOPE),
+                "p_in_scope": sum(intent["probabilities"][o] for o in in_scope),
                 "probabilities": intent["probabilities"],
                 "latency_s": round(latency, 3),
                 "input_tokens": answer["usage"]["input_tokens"],
@@ -83,7 +83,10 @@ def main():
             }
             rows.append(row)
             sink.write(json.dumps(row, ensure_ascii=False) + "\n")
-            print(f"{n:>3}/{len(cases)} {row['p_in_scope']:.2f} {row['choice']:<20} {case['text'][:50]}")
+            print(
+                f"{n:>3}/{len(cases)} {row['p_in_scope']:.2f}"
+                f" {row['choice']:<20} {case['text'][:50]}"
+            )
             time.sleep(max(0, SECONDS_PER_CALL - (time.monotonic() - tick)))
 
     report(rows, out)
@@ -91,21 +94,31 @@ def main():
 
 def report(rows, out):
     print(f"\nResults: {out}")
-    print(f"Option accuracy: {sum(r['choice'] == r['option'] for r in rows)}/{len(rows)}")
+    matched = sum(r["choice"] == r["option"] for r in rows)
+    print(f"Option accuracy: {matched}/{len(rows)}")
     print("\nScope accuracy by threshold (in_scope when p_in_scope >= t):")
     for t in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7):
-        wrong_reject = [r for r in rows if r["expected"] == "in_scope" and r["p_in_scope"] < t]
-        wrong_accept = [r for r in rows if r["expected"] == "out_of_scope" and r["p_in_scope"] >= t]
-        correct = len(rows) - len(wrong_reject) - len(wrong_accept)
-        print(f"  t={t:.1f}  {correct}/{len(rows)}  wrongly rejected {len(wrong_reject)}  wrongly accepted {len(wrong_accept)}")
+        rejected = sum(r["expected"] == "in_scope" and r["p_in_scope"] < t for r in rows)
+        accepted = sum(r["expected"] == "out_of_scope" and r["p_in_scope"] >= t for r in rows)
+        correct = len(rows) - rejected - accepted
+        print(
+            f"  t={t:.1f}  {correct}/{len(rows)}"
+            f"  wrongly rejected {rejected}  wrongly accepted {accepted}"
+        )
     print("\nOption errors and borderline cases (0.3 <= p_in_scope <= 0.7):")
     for r in rows:
         if r["choice"] != r["option"] or 0.3 <= r["p_in_scope"] <= 0.7:
-            print(f"  p={r['p_in_scope']:.2f} conf={r['confidence']:.2f} expected={r['option']:<20} got={r['choice']:<20} {r['text']}")
+            print(
+                f"  p={r['p_in_scope']:.2f} conf={r['confidence']:.2f}"
+                f" expected={r['option']:<20} got={r['choice']:<20} {r['text']}"
+            )
     latencies = sorted(r["latency_s"] for r in rows)
+    p95 = latencies[int(0.95 * (len(latencies) - 1))]
+    tokens = sum(r["input_tokens"] for r in rows)
+    cost = sum(r["cost"] or 0 for r in rows)
     print(
-        f"\nLatency p50 {statistics.median(latencies):.2f}s  p95 {latencies[int(0.95 * (len(latencies) - 1))]:.2f}s;"
-        f" input tokens {sum(r['input_tokens'] for r in rows)}; cost {sum(r['cost'] or 0 for r in rows)}"
+        f"\nLatency p50 {statistics.median(latencies):.2f}s  p95 {p95:.2f}s;"
+        f" input tokens {tokens}; cost {cost}"
     )
 
 
