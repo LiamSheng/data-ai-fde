@@ -13,6 +13,7 @@ explicitly; it never passes off a fallback as a Clef answer (M1).
 """
 
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -21,6 +22,8 @@ from typing import Literal
 import httpx
 
 from agent_service.config import EXPERIENTIAL_BASE_URL, Settings
+
+log = logging.getLogger("agent_service.router")
 
 # Long messages are cut before classification: the intent is in the opening, and
 # the free pool's daily token budget is shared with the LLM (M4).
@@ -91,6 +94,10 @@ class ScopeRouter:
             if set(probabilities) != self._question.options:
                 raise RouterContractError("answer options differ from the question's")
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+            # Failing open keeps users served, so the failure must be loud elsewhere:
+            # a 401 or 403 here is a configuration problem that would otherwise only
+            # show up as slightly worse answers.
+            log.warning("scope router fell back: %s", _describe(error))
             return RouterDecision(
                 in_scope=True,
                 source="fallback",

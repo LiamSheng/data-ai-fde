@@ -78,11 +78,16 @@ class OpenAICompatibleProvider:
                 stream=True,
                 stream_options={"include_usage": True},
             )
+            usage = None
             async for chunk in response:
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield TextDelta(chunk.choices[0].delta.content)
+                # SiliconFlow repeats a running total on every chunk; others send it
+                # once at the end. Keep the last one and report it once.
                 if chunk.usage:
-                    yield Usage(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
+                    usage = Usage(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
+            if usage:
+                yield usage
         except openai.APIStatusError as error:
             raise ProviderError(f"HTTP {error.status_code}") from None
         except openai.APIError as error:
@@ -122,13 +127,16 @@ class FallbackChat:
     async def stream(self, messages: Sequence[dict]) -> AsyncIterator[LLMEvent]:
         skipped: list[tuple[str, str]] = []
         for provider in self._providers:
+            # "Started" means the user has seen text: only text makes switching
+            # unsafe. Usage or other bookkeeping before it does not count.
             started = False
             try:
                 async for event in provider.stream(messages):
-                    if not started:
+                    if isinstance(event, TextDelta) and not started:
                         started = True
                         yield ProviderSelected(provider.name, provider.model, tuple(skipped))
-                    yield event
+                    if started:
+                        yield event
                 if not started:
                     # An empty answer is a failure too, not a silent blank reply.
                     raise ProviderError("empty response")

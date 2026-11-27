@@ -55,6 +55,24 @@ async def test_an_empty_answer_counts_as_a_failure():
     assert events[0].skipped == (("free", "empty response"),)
 
 
+async def test_usage_before_any_text_does_not_count_as_started():
+    # SiliconFlow sends running usage from the first chunk, before any text.
+    chat = FallbackChat(
+        [
+            Fake("free", [Usage(10, 0), ProviderError("HTTP 500")]),
+            Fake("paid", [TextDelta("ok")]),
+        ]
+    )
+    events = await collect(chat)
+    assert events[0] == ProviderSelected("paid", "paid-model", (("free", "HTTP 500"),))
+
+
+async def test_usage_without_any_text_is_an_empty_answer():
+    chat = FallbackChat([Fake("free", [Usage(10, 0)]), Fake("paid", [TextDelta("ok")])])
+    events = await collect(chat)
+    assert events[0].skipped == (("free", "empty response"),)
+
+
 async def test_a_failure_after_text_is_not_papered_over_by_another_tier():
     chat = FallbackChat(
         [
@@ -106,8 +124,14 @@ def provider(handler):
     return adapter
 
 
-async def test_the_adapter_streams_text_and_usage():
-    body = sse(chunk("你"), chunk("好"), chunk(usage={"prompt_tokens": 7, "completion_tokens": 2}))
+async def test_the_adapter_reports_running_usage_once_at_the_end():
+    # The SiliconFlow shape seen on 2026-11-27: a running total on every chunk.
+    body = sse(
+        chunk(usage={"prompt_tokens": 7, "completion_tokens": 0}),
+        chunk("你", usage={"prompt_tokens": 7, "completion_tokens": 1}),
+        chunk("好", usage={"prompt_tokens": 7, "completion_tokens": 2}),
+        chunk(usage={"prompt_tokens": 7, "completion_tokens": 2}),
+    )
 
     def handler(request):
         sent = json.loads(request.content)

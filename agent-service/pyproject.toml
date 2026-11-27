@@ -21,6 +21,10 @@ build-backend = "hatchling.build"
 packages = ["src/agent_service"]
 
 [tool.pytest.ini_options]
+# src on the path directly, not through the editable install's .pth: on this Mac
+# that .pth gets the hidden flag (project under ~/Documents) and Python 3.12.2+ /
+# 3.13 skip hidden .pth files, so the package would not import.
+pythonpath = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

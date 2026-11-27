@@ -1,0 +1,142 @@
+"""/api/chat event stream with fake router and LLM (no network)."""
+
+import json
+
+import httpx
+import pytest
+
+from agent_service import replies
+from agent_service.app import MAX_HISTORY_MESSAGES, create_app
+from agent_service.llm import (
+    LLMStreamInterrupted,
+    LLMUnavailable,
+    ProviderSelected,
+    TextDelta,
+    Usage,
+)
+from agent_service.router import RouterDecision
+
+
+class FakeRouter:
+    def __init__(self, in_scope=True, source="clef", broken=False):
+        self.in_scope, self.source, self.broken = in_scope, source, broken
+
+    async def classify(self, message):
+        if self.broken:
+            raise RuntimeError("bug")
+        p = 0.9 if self.in_scope else 0.1
+        return RouterDecision(
+            in_scope=self.in_scope, source=self.source, latency_s=0.01, p_in_scope=p
+        )
+
+
+class FakeChat:
+    def __init__(self, events=(), error=None):
+        self.events, self.error, self.calls = list(events), error, []
+
+    async def stream(self, messages):
+        self.calls.append(messages)
+        for event in self.events:
+            yield event
+        if self.error:
+            raise self.error
+
+
+async def post(router, chat, **body):
+    app = create_app(router=router, chat=chat)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+            response = await client.post("/api/chat", json=body)
+    return response
+
+
+def events(response):
+    parsed = []
+    for block in response.text.strip().split("\n\n"):
+        name, data = block.split("\n")
+        parsed.append((name.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return parsed
+
+
+ANSWER = [ProviderSelected("siliconflow", "m"), TextDelta("Hi"), TextDelta("!"), Usage(5, 2)]
+
+
+async def test_an_in_scope_message_streams_router_provider_text_usage_done():
+    response = await post(FakeRouter(), FakeChat(ANSWER), message="99 路晚点吗")
+    assert response.headers["content-type"].startswith("text/event-stream")
+    names = [name for name, _ in events(response)]
+    assert names == ["meta", "router", "provider", "delta", "delta", "usage", "done"]
+    assert events(response)[-1][1] == {"reason": "answered"}
+
+
+async def test_out_of_scope_gets_the_fixed_reply_in_the_users_language_without_the_llm():
+    chat = FakeChat(ANSWER)
+    response = await post(FakeRouter(in_scope=False), chat, message="讲个笑话")
+    parsed = events(response)
+    assert [name for name, _ in parsed] == ["meta", "router", "delta", "done"]
+    assert parsed[2][1]["text"] == replies.OUT_OF_SCOPE["zh"]
+    assert parsed[-1][1] == {"reason": "out_of_scope"} and chat.calls == []
+
+
+async def test_a_router_fallback_is_reported_and_still_answers():
+    response = await post(FakeRouter(source="fallback"), FakeChat(ANSWER), message="hi")
+    router_event = dict(events(response))["router"]
+    assert router_event["source"] == "fallback"
+    assert events(response)[-1][1]["reason"] == "answered"
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (LLMUnavailable([("siliconflow", "HTTP 500")]), "llm_unavailable"),
+        (LLMStreamInterrupted("siliconflow: ReadTimeout"), "interrupted"),
+    ],
+)
+async def test_llm_failures_end_with_an_error_and_done(error, code):
+    response = await post(FakeRouter(), FakeChat(ANSWER[:2], error=error), message="hi")
+    parsed = events(response)
+    assert parsed[-2][0] == "error" and parsed[-2][1]["code"] == code
+    assert parsed[-1] == ("done", {"reason": "error"})
+
+
+async def test_an_unexpected_bug_still_ends_the_stream_without_its_details():
+    response = await post(FakeRouter(broken=True), FakeChat(), message="hi")
+    parsed = events(response)
+    assert parsed[-2][0] == "error" and parsed[-2][1]["code"] == "internal"
+    assert "bug" not in response.text and parsed[-1][0] == "done"
+
+
+async def test_the_llm_sees_the_system_prompt_recent_history_and_the_message():
+    chat = FakeChat(ANSWER)
+    history = [{"role": "user", "content": f"q{n}"} for n in range(15)]
+    await post(FakeRouter(), chat, message="now", history=history)
+    (messages,) = chat.calls
+    assert messages[0]["role"] == "system"
+    assert [m["content"] for m in messages[1:-1]] == [f"q{n}" for n in range(5, 15)]
+    assert len(messages[1:-1]) == MAX_HISTORY_MESSAGES and messages[-1]["content"] == "now"
+
+
+async def test_an_empty_message_is_rejected():
+    response = await post(FakeRouter(), FakeChat(), message="")
+    assert response.status_code == 422
+
+
+async def test_a_conversation_started_in_english_stays_english():
+    chat = FakeChat(ANSWER)
+    history = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello"}]
+    response = await post(FakeRouter(in_scope=False), chat, message="讲个笑话", history=history)
+    assert dict(events(response))["delta"]["text"] == replies.OUT_OF_SCOPE["en"]
+
+
+async def test_a_conversation_started_in_chinese_tells_the_llm_to_answer_in_chinese():
+    chat = FakeChat(ANSWER)
+    history = [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好"}]
+    await post(FakeRouter(), chat, message="Is the 99 late?", history=history)
+    (messages,) = chat.calls
+    assert "Answer in Simplified Chinese" in messages[0]["content"]
+
+
+def test_language_is_chinese_only_with_chinese_characters():
+    assert replies.language("99 路晚点吗") == "zh"
+    assert replies.language("Is the 99 late?") == "en"

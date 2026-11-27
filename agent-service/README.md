@@ -3,13 +3,23 @@
 The Transit chat assistant backend. Since 2026-11-03 it is rebuilt with a
 provider SDK and plain Python (no agent framework), so each layer stays visible.
 
-Status [2026-11-27]: settings and the scope router client are in place
-(`src/agent_service/`); the LLM client, the `/api/chat` SSE endpoint and the
-chat panel follow.
+Status [2026-11-27]: settings, the scope router, the LLM client with tier
+fallback and the `/api/chat` SSE endpoint are in place (no tools yet); the chat
+panel in `web/` follows.
 
 ```sh
 cd agent-service && uv sync && uv run pytest -q
+
+# Run locally (keys exported in this shell, never inline):
+#   EXPLABS_API_KEY, SILICONFLOW_API_KEY; optional LLM_FREE_MODEL, SCOPE_THRESHOLD
+uv run uvicorn --app-dir src agent_service.app:create_app --factory --port 8000
+curl -N localhost:8000/api/chat -H 'content-type: application/json' \
+  -d '{"message": "99 路工作日下午一般晚多少？"}'
 ```
+
+`POST /api/chat` streams typed server-sent events: `meta`, `router`, `provider`,
+`delta`..., `usage`, then `error` on failure, and always `done` last
+(`src/agent_service/app.py`).
 
 ## Scope router
 
