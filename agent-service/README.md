@@ -5,7 +5,7 @@ provider SDK and plain Python (no agent framework), so each layer stays visible.
 
 Status [2026-11-27]: settings, the scope router, the LLM client with tier
 fallback and the `/api/chat` SSE endpoint are in place (no tools yet); the chat
-panel in `web/` follows.
+panel in `web/` calls it through the `astro dev` proxy (`web/README.md`).
 
 ```sh
 cd agent-service && uv sync && uv run pytest -q

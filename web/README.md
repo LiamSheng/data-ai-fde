@@ -1,12 +1,14 @@
 # web
 
 Linzi's Data Lab: an Astro static site. The Map page (`/`) holds the Workspace, a
-Map panel (Google Maps, Greater Vancouver) beside a Chat panel that is a placeholder
-for the agent service. The Blog (`/blog/`) is built with Starlight.
+Map panel (Google Maps, Greater Vancouver) beside a Chat panel. The chat calls
+`/api/chat` (agent-service); it is live in `npm run dev` and when the build sets
+`PUBLIC_CHAT_ENABLED=true`, otherwise the build shows "AI chat — coming soon". The Blog (`/blog/`) is built with Starlight.
 
 ## Requirements
 
-Node 24 (see `.nvmrc`). `npm run test:map` executes TypeScript directly and needs Node 24.
+Node ^22.19 or 24 (`engines` in `package.json`, `.nvmrc`). The `test:*` scripts run
+TypeScript directly through Node's type stripping.
 
 ## Commands
 
@@ -14,11 +16,25 @@ Node 24 (see `.nvmrc`). `npm run test:map` executes TypeScript directly and need
 cd web
 npm ci
 npm run test:map
+npm run test:chat
 npm run check
 npm run build
 npm run dev -- --host 127.0.0.1 --port 4321
 npm run preview -- --host 127.0.0.1 --port 4322
 ```
+
+## Chat locally
+
+`astro dev` proxies `/api/*` to agent-service (`AGENT_SERVICE_URL`, default
+`http://127.0.0.1:8000`), so the page calls `/api/chat` on its own origin as in production.
+Start agent-service first (see `../agent-service/README.md`), then `npm run dev`. The
+debug drawer under the chat (dev only) shows each turn's router, provider, tokens and timing.
+
+Astro 7 puts its own dev middlewares (trailing slash, route guard, ...) ahead of Vite's
+proxy, and with `trailingSlash: 'always'` they answer `/api/chat` with a 404; the
+`api-proxy-first` plugin in `astro.config.mjs` moves the proxy back to the front. Astro 7
+also refuses to start a second dev server: if `npm run dev` prints "Dev server already
+running", the old one (with the old config) is still serving. Run `npx astro dev stop` first.
 
 ## Configuration
 

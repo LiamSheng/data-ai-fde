@@ -1,0 +1,161 @@
+/**
+ * Wires the chat panel to POST /api/chat: sends a message with recent history, reads the event stream and
+ * renders the answer as it arrives. In development a debug drawer shows each turn's router, provider,
+ * tokens and timings. All parsing and state live in chat-stream.ts; this file only applies them to the page.
+ * Text from the server is set with textContent, never innerHTML: it is model output.
+ */
+import {
+  applyEvent, emptyTurn, parseEvents, recentHistory,
+  type AssistantTurn, type HistoryTurn,
+} from './chat-stream';
+
+export const CHAT_URL = '/api/chat';
+
+export function startChat(doc: Document, url = CHAT_URL): void {
+  const root = doc.querySelector<HTMLElement>('[data-chat]');
+  const log = root?.querySelector<HTMLElement>('[data-chat-log]');
+  const form = root?.querySelector<HTMLFormElement>('[data-chat-form]');
+  const input = root?.querySelector<HTMLTextAreaElement>('[data-chat-input]');
+  const send = root?.querySelector<HTMLButtonElement>('[data-chat-send]');
+  const stop = root?.querySelector<HTMLButtonElement>('[data-chat-stop]');
+  if (!root || !log || !form || !input || !send || !stop) return;
+  const debugList = root.querySelector<HTMLOListElement>('[data-chat-debug-list]');
+
+  const history: HistoryTurn[] = [];
+  let controller: AbortController | null = null;
+
+  function bubble(role: 'user' | 'assistant', text = ''): HTMLElement {
+    const el = doc.createElement('div');
+    el.className = `chat-message chat-message--${role}`;
+    el.textContent = text;
+    log!.append(el);
+    log!.scrollTop = log!.scrollHeight;
+    return el;
+  }
+
+  function render(el: HTMLElement, turn: AssistantTurn, note: string | null) {
+    el.textContent = turn.text;
+    const message = note ?? turn.error?.message ?? null;
+    if (message) {
+      const line = doc.createElement('span');
+      line.className = 'chat-message__error';
+      line.textContent = (turn.text ? '\n' : '') + message;
+      el.append(line);
+    }
+    el.dataset.state = turn.reason ?? (note ? 'error' : 'streaming');
+    log!.scrollTop = log!.scrollHeight;
+  }
+
+  function busy(on: boolean) {
+    input!.disabled = on;
+    send!.hidden = on;
+    stop!.hidden = !on;
+    if (!on) input!.focus();
+  }
+
+  async function ask(message: string) {
+    bubble('user', message);
+    const answer = bubble('assistant');
+    let turn = emptyTurn();
+    let note: string | null = null;
+    const sentAt = performance.now();
+    let firstTextAt: number | null = null;
+    controller = new AbortController();
+    busy(true);
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        body: JSON.stringify({ message, history: recentHistory(history) }),
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        // stream: true keeps a character split across chunks until its last byte arrives.
+        buffer += decoder.decode(value, { stream: !done });
+        const parsed = parseEvents(buffer);
+        buffer = parsed.rest;
+        for (const event of parsed.events) {
+          turn = applyEvent(turn, event);
+          if (event.event === 'delta' && firstTextAt === null) firstTextAt = performance.now();
+        }
+        render(answer, turn, null);
+        if (done) break;
+      }
+      // Every server path ends with `done`; a stream without it was cut, and must not look finished (M1).
+      if (turn.reason === null) note = 'The connection closed before the answer finished.';
+    } catch (error) {
+      if (controller.signal.aborted) {
+        note = 'Stopped.';
+      } else {
+        // Visitors get a plain message; the debug drawer and console get the cause (M1).
+        const cause = error instanceof Error ? error.message : String(error);
+        note = debugList ? `The assistant could not be reached (${cause}).` : 'The assistant could not be reached.';
+        console.error('chat request failed', error);
+      }
+    } finally {
+      controller = null;
+      busy(false);
+    }
+    render(answer, turn, note);
+    if (!note && (turn.reason === 'answered' || turn.reason === 'out_of_scope')) {
+      history.push({ role: 'user', content: message }, { role: 'assistant', content: turn.text });
+    }
+    if (debugList) debugEntry(debugList, message, turn, note, {
+      firstTextMs: firstTextAt === null ? null : Math.round(firstTextAt - sentAt),
+      totalMs: Math.round(performance.now() - sentAt),
+    });
+  }
+
+  function debugEntry(
+    list: HTMLOListElement, message: string, turn: AssistantTurn, note: string | null,
+    timing: { firstTextMs: number | null; totalMs: number },
+  ) {
+    const r = turn.router;
+    const p = turn.provider;
+    const lines: [string, string, string?][] = [
+      ['message', message.length > 60 ? `${message.slice(0, 60)}…` : message],
+      ['request', turn.requestId ?? '—'],
+      ['router', r ? `${r.source} · ${r.choice ?? '—'} · p=${r.p_in_scope?.toFixed(2) ?? '—'} · ${r.latency_ms} ms${r.error ? ` · ${r.error}` : ''}` : '—',
+        r?.source === 'fallback' ? 'warn' : undefined],
+      ['provider', p ? `${p.name} · ${p.model}${p.skipped.length ? ` · skipped ${p.skipped.map(([n, why]) => `${n} (${why})`).join(', ')}` : ''}` : '—',
+        p?.skipped.length ? 'warn' : undefined],
+      ['tokens', turn.usage ? `${turn.usage.input_tokens} in · ${turn.usage.output_tokens} out` : '—'],
+      ['timing', `first text ${timing.firstTextMs ?? '—'} ms · total ${timing.totalMs} ms`],
+      ['result', note ?? (turn.error ? `${turn.reason} · ${turn.error.code}` : turn.reason ?? '—'),
+        note || turn.error ? 'error' : undefined],
+    ];
+    const item = doc.createElement('li');
+    const table = doc.createElement('dl');
+    for (const [label, value, tone] of lines) {
+      const dt = doc.createElement('dt');
+      dt.textContent = label;
+      const dd = doc.createElement('dd');
+      dd.textContent = value;
+      if (tone) dd.dataset.tone = tone;
+      table.append(dt, dd);
+    }
+    item.append(table);
+    list.prepend(item);
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const message = input.value.trim();
+    if (!message || controller) return;
+    input.value = '';
+    void ask(message);
+  });
+  input.addEventListener('keydown', (event) => {
+    // Enter sends, Shift+Enter breaks the line; never while an IME is composing (Chinese input).
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  stop.addEventListener('click', () => controller?.abort());
+}
