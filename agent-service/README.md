@@ -3,21 +3,41 @@
 The Transit chat assistant backend. Since 2026-11-03 it is rebuilt with a
 provider SDK and plain Python (no agent framework), so each layer stays visible.
 
-Status [2026-11-27]: the scope router is chosen and evaluated; the service itself
-is not started.
+Status [2026-11-27]: settings, the scope router, the LLM client with tier
+fallback and the `/api/chat` SSE endpoint are in place (no tools yet); the chat
+panel in `web/` calls it through the `astro dev` proxy (`web/README.md`).
+
+```sh
+cd agent-service && uv sync && uv run pytest -q
+
+# Run locally. .env (git-ignored) holds 1Password secret references, never key values:
+#   EXPLABS_API_KEY=op://<vault>/<item>/<field>
+#   SILICONFLOW_API_KEY=op://<vault>/<item>/<field>
+#   optional: LLM_FREE_MODEL, SCOPE_THRESHOLD, ROUTER_TIMEOUT_S
+# `op run` resolves them for this process only (Touch ID); --app-dir src is needed because
+# macOS hides the editable-install .pth under ~/Documents and Python 3.12.2+ skips it.
+op run --env-file .env -- uv run uvicorn --app-dir src agent_service.app:create_app --factory --port 8000
+curl -N localhost:8000/api/chat -H 'content-type: application/json' \
+  -d '{"message": "99 路工作日下午一般晚多少？"}'
+```
+
+`POST /api/chat` streams typed server-sent events: `meta`, `router`, `provider`,
+`delta`..., `usage`, then `error` on failure, and always `done` last
+(`src/agent_service/app.py`).
 
 ## Scope router
 
 Each message is first classified by a decision model (Clef, via Experiential
 Labs `POST /v1/systemone`, model `clef:free`) with one `choice` question
-(`evals/clef_scope_request.json`). `p_in_scope` (transit + weather_transit +
-smalltalk) at or above 0.5 goes to the agent; below it gets a fixed reply.
+(`src/agent_service/scope_question.json`, shared with the evaluation so what is
+measured is what runs). `p_in_scope` (the `_in_scope` options) at or above 0.5
+goes to the agent; below it gets a fixed reply. When Clef fails, the router fails
+open: the message goes to the agent, marked `source="fallback"` with the reason.
 
 Evaluate it:
 
 ```sh
-export EXPLABS_API_KEY=...   # never inline in a command you will paste
-uv run --with pyyaml python agent-service/evals/run_scope_eval.py [--limit N]
+cd agent-service && op run --env-file .env -- uv run python evals/run_scope_eval.py [--limit N]
 ```
 
 `evals/scope_cases.yaml` holds 62 labelled cases; answers go to `evals/results/`

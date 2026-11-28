@@ -1,4 +1,38 @@
-<aside class="chat-panel" aria-label="AI chat">
-  <p>AI chat — coming soon</p>
-</aside>
+---
+// The chat calls agent-service, which is not deployed yet [2026-11-27]: it is live in `astro dev` or
+// when PUBLIC_CHAT_ENABLED=true; a build without it keeps the placeholder, so publishing the site
+// cannot ship a chat that only errors. The page always calls /api/chat on its own origin: the load
+// balancer routes it in production, the dev proxy in astro.config.mjs locally.
+const chatEnabled = import.meta.env.DEV || import.meta.env.PUBLIC_CHAT_ENABLED === 'true';
+const debug = import.meta.env.DEV;
+---
 
+{chatEnabled ? (
+  <aside class="chat-panel chat-panel--live" aria-label="AI chat" data-chat>
+    <div class="chat-log" role="log" aria-live="polite" data-chat-log>
+      <p class="chat-hint">Ask about Metro Vancouver transit, for example how late the 99 runs on weekday afternoons.</p>
+    </div>
+    <form class="chat-form" data-chat-form>
+      <label class="chat-label" for="chat-input">Message</label>
+      <textarea id="chat-input" rows="2" maxlength="4000" placeholder="Ask about transit…" data-chat-input></textarea>
+      <button type="submit" class="chat-button" data-chat-send>Send</button>
+      <button type="button" class="chat-button" hidden data-chat-stop>Stop</button>
+    </form>
+    {debug && (
+      <details class="chat-debug">
+        <summary>Debug (dev only)</summary>
+        <ol data-chat-debug-list></ol>
+      </details>
+    )}
+  </aside>
+) : (
+  <aside class="chat-panel" aria-label="AI chat">
+    <p>AI chat — coming soon</p>
+  </aside>
+)}
+
+<script>
+  import { startChat } from '../lib/chat-client';
+
+  startChat(document);
+</script>

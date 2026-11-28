@@ -13,6 +13,7 @@
     "preview": "astro preview",
     "test:map": "node --test tests/map-client.test.mjs",
     "test:status": "node --test tests/landing-status.test.mjs",
+    "test:chat": "node --test tests/chat-stream.test.mjs",
     "test:pages": "astro build && node --test tests/pages.test.mjs"
   },
   "dependencies": {
