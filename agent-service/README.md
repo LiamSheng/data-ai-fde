@@ -10,9 +10,13 @@ panel in `web/` calls it through the `astro dev` proxy (`web/README.md`).
 ```sh
 cd agent-service && uv sync && uv run pytest -q
 
-# Run locally (keys exported in this shell, never inline):
-#   EXPLABS_API_KEY, SILICONFLOW_API_KEY; optional LLM_FREE_MODEL, SCOPE_THRESHOLD
-uv run uvicorn --app-dir src agent_service.app:create_app --factory --port 8000
+# Run locally. .env (git-ignored) holds 1Password secret references, never key values:
+#   EXPLABS_API_KEY=op://<vault>/<item>/<field>
+#   SILICONFLOW_API_KEY=op://<vault>/<item>/<field>
+#   optional: LLM_FREE_MODEL, SCOPE_THRESHOLD, ROUTER_TIMEOUT_S
+# `op run` resolves them for this process only (Touch ID); --app-dir src is needed because
+# macOS hides the editable-install .pth under ~/Documents and Python 3.12.2+ skips it.
+op run --env-file .env -- uv run uvicorn --app-dir src agent_service.app:create_app --factory --port 8000
 curl -N localhost:8000/api/chat -H 'content-type: application/json' \
   -d '{"message": "99 路工作日下午一般晚多少？"}'
 ```
@@ -33,8 +37,7 @@ open: the message goes to the agent, marked `source="fallback"` with the reason.
 Evaluate it:
 
 ```sh
-export EXPLABS_API_KEY=...   # never inline in a command you will paste
-cd agent-service && uv run python evals/run_scope_eval.py [--limit N]
+cd agent-service && op run --env-file .env -- uv run python evals/run_scope_eval.py [--limit N]
 ```
 
 `evals/scope_cases.yaml` holds 62 labelled cases; answers go to `evals/results/`
