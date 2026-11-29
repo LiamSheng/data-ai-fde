@@ -121,7 +121,7 @@ export function startChat(doc: Document, url = CHAT_URL): void {
       ['message', message.length > 60 ? `${message.slice(0, 60)}…` : message],
       ['request', turn.requestId ?? '—'],
       ['router', r ? `${r.source} · ${r.choice ?? '—'} · p=${r.p_in_scope?.toFixed(2) ?? '—'} · ${r.latency_ms} ms${r.error ? ` · ${r.error}` : ''}` : '—',
-        r?.source === 'fallback' ? 'warn' : undefined],
+        r?.source === 'unavailable' ? 'error' : undefined],
       ['provider', p ? `${p.name} · ${p.model}${p.skipped.length ? ` · skipped ${p.skipped.map(([n, why]) => `${n} (${why})`).join(', ')}` : ''}` : '—',
         p?.skipped.length ? 'warn' : undefined],
       ['tokens', turn.usage ? `${turn.usage.input_tokens} in · ${turn.usage.output_tokens} out` : '—'],

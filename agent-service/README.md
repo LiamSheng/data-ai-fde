@@ -3,8 +3,8 @@
 The Transit chat assistant backend. Since 2026-11-03 it is rebuilt with a
 provider SDK and plain Python (no agent framework), so each layer stays visible.
 
-Status [2026-11-27]: settings, the scope router, the LLM client with tier
-fallback and the `/api/chat` SSE endpoint are in place (no tools yet); the chat
+Status [2026-11-29]: settings, the scope router (failing closed), the LLM client
+with tier fallback and the `/api/chat` SSE endpoint are in place (no tools yet); the chat
 panel in `web/` calls it through the `astro dev` proxy (`web/README.md`).
 
 ```sh
@@ -31,8 +31,18 @@ Each message is first classified by a decision model (Clef, via Experiential
 Labs `POST /v1/systemone`, model `clef:free`) with one `choice` question
 (`src/agent_service/scope_question.json`, shared with the evaluation so what is
 measured is what runs). `p_in_scope` (the `_in_scope` options) at or above 0.5
-goes to the agent; below it gets a fixed reply. When Clef fails, the router fails
-open: the message goes to the agent, marked `source="fallback"` with the reason.
+goes to the agent; below it gets a fixed reply.
+
+The router fails closed [2026-11-29]: without a Clef decision the LLM is never
+called. On an error, a timeout, a 429 or an answer outside the contract, the
+`router` event has `source: "unavailable"` and the request ends with error code
+`router_unavailable`. One retry, only for a 5xx or a failed connection.
+Accepted cost, intentionally not protected: the assistant is down whenever Clef
+is, and a router timeout (`ROUTER_TIMEOUT_S`, 5 s) is a user-visible error. Set
+the timeout from the `router.ms` values in the request log lines, not by guess.
+If availability matters more later, add a second classifier rather than letting
+unclassified messages through. A message written to look in scope still passes;
+that is for the prompt, the read-only tools and an answer check to handle.
 
 Evaluate it:
 
@@ -42,5 +52,5 @@ cd agent-service && op run --env-file .env -- uv run python evals/run_scope_eval
 
 `evals/scope_cases.yaml` holds 62 labelled cases; answers go to `evals/results/`
 (git-ignored) so thresholds can be re-scored offline. `clef:free` is undocumented
-and the free pool allows 10 requests a minute, so the service must fall back when
-the router fails.
+and the free pool allows 10 requests a minute (shared with the LLM free tier), so
+rate limiting in front of the service is still needed before it is public.

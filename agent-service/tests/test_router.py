@@ -6,7 +6,12 @@ import httpx
 import pytest
 
 from agent_service.config import Settings
-from agent_service.router import MAX_MESSAGE_CHARS, ScopeQuestion, ScopeRouter
+from agent_service.router import (
+    MAX_MESSAGE_CHARS,
+    RouterUnavailable,
+    ScopeQuestion,
+    ScopeRouter,
+)
 
 QUESTION = ScopeQuestion.load()
 SETTINGS = Settings(
@@ -45,11 +50,26 @@ def responding(status=200, payload=None, seen=None):
     return handler
 
 
+def sequence(*steps):
+    """Answers the n-th request with steps[n]: a status code, a payload or an exception."""
+    calls = []
+
+    def handler(request):
+        step = steps[len(calls)]
+        calls.append(request)
+        if isinstance(step, Exception):
+            raise step
+        if isinstance(step, int):
+            return httpx.Response(step, json={})
+        return httpx.Response(200, json=step)
+
+    return handler, calls
+
+
 async def test_in_scope_sums_the_in_scope_options():
     decision = await router(
         responding(payload=answer(transit=0.3, smalltalk=0.25, unrelated=0.45))
     ).classify("hi")
-    assert decision.source == "clef"
     assert decision.p_in_scope == pytest.approx(0.55)
     assert decision.in_scope
 
@@ -64,25 +84,39 @@ async def test_exactly_at_the_threshold_is_in_scope():
     assert decision.in_scope
 
 
-@pytest.mark.parametrize("status", [429, 403, 500])
-async def test_http_errors_fail_open_and_say_why(status):
-    decision = await router(responding(status=status)).classify("99 路晚点吗")
-    assert decision.in_scope and decision.source == "fallback"
-    assert decision.error == f"HTTP {status}" and decision.p_in_scope is None
+@pytest.mark.parametrize("status", [400, 401, 403, 429])
+async def test_client_errors_fail_closed_without_a_retry(status):
+    handler, calls = sequence(status, answer(transit=1.0))
+    with pytest.raises(RouterUnavailable) as raised:
+        await router(handler).classify("99 路晚点吗")
+    assert raised.value.reason == f"HTTP {status}" and len(calls) == 1
 
 
-async def test_a_timeout_fails_open():
-    def handler(request):
-        raise httpx.ReadTimeout("slow", request=request)
+async def test_a_server_error_is_retried_once_then_fails_closed():
+    handler, calls = sequence(503, 500)
+    with pytest.raises(RouterUnavailable) as raised:
+        await router(handler).classify("x")
+    assert raised.value.reason == "HTTP 500" and len(calls) == 2
 
+
+async def test_a_server_error_then_an_answer_is_a_clef_decision():
+    handler, calls = sequence(502, answer(transit=0.9, unrelated=0.1))
     decision = await router(handler).classify("x")
-    assert decision.source == "fallback" and decision.error == "ReadTimeout"
+    assert decision.in_scope and len(calls) == 2
 
 
-async def test_an_answer_outside_the_contract_fails_open():
+async def test_a_timeout_fails_closed_without_a_retry():
+    handler, calls = sequence(httpx.ReadTimeout("slow"), answer(transit=1.0))
+    with pytest.raises(RouterUnavailable) as raised:
+        await router(handler).classify("x")
+    assert raised.value.reason == "ReadTimeout" and len(calls) == 1
+
+
+async def test_an_answer_outside_the_contract_fails_closed():
     payload = {"answers": {"intent": {"probabilities": {"transit": 1.0}}}}
-    decision = await router(responding(payload=payload)).classify("x")
-    assert decision.source == "fallback" and decision.error == "RouterContractError"
+    with pytest.raises(RouterUnavailable) as raised:
+        await router(responding(payload=payload)).classify("x")
+    assert raised.value.reason == "RouterContractError"
 
 
 async def test_the_request_carries_the_shared_question_and_a_cut_message():
