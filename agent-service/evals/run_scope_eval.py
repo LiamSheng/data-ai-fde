@@ -2,9 +2,11 @@
 
     cd agent-service && uv run python evals/run_scope_eval.py [--limit N]
 
-Calls POST /v1/systemone with `clef:free` (0.0 cost; undocumented, so it may
-disappear like the clef-flash promotion did on 2026-11-09). Paced under the free
-pool's 10 RPM. Every answer is written to results/<UTC time>.jsonl (git-ignored)
+Calls POST /v1/systemone with the service's router model: ROUTER_MODEL, else
+DEFAULT_ROUTER_MODEL from agent_service.config [2026-11-29], so the eval and the
+service cannot drift apart (M2). Each row records the model and the reported
+cost; try `--limit 3` first to see the price per call. Paced under 10 RPM.
+Every answer is written to results/<UTC time>.jsonl (git-ignored)
 so thresholds can be re-chosen offline without calling the API again.
 """
 
@@ -12,6 +14,7 @@ import argparse
 import json
 import os
 import statistics
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -21,8 +24,13 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).parent
-URL = "https://api.experientiallabs.ai/v1/systemone"
-MODEL = "clef:free"
+# Import the service's settings without relying on the editable install, whose
+# .pth macOS hides under ~/Documents (README).
+sys.path.insert(0, str(HERE.parent / "src"))
+from agent_service.config import DEFAULT_ROUTER_MODEL, EXPERIENTIAL_BASE_URL  # noqa: E402
+
+URL = f"{EXPERIENTIAL_BASE_URL}/systemone"
+MODEL = os.environ.get("ROUTER_MODEL", DEFAULT_ROUTER_MODEL)
 SECONDS_PER_CALL = 60 / 9  # stay under 10 RPM, with margin for retries
 
 
@@ -44,7 +52,7 @@ def decide(request, message):
             return answer, time.monotonic() - started
         except urllib.error.HTTPError as error:
             text = error.read().decode()
-            # Retry only the rate limit; any other error (403 promo ended, 400 schema)
+            # Retry only the rate limit; any other error (403 model_not_granted, 400 schema)
             # is a configuration problem and must stop the run, not be skipped.
             if error.code != 429 or "insufficient" in text:
                 raise SystemExit(f"HTTP {error.code}: {text[:500]}") from None
@@ -73,6 +81,7 @@ def main():
             intent = answer["answers"]["intent"]
             row = {
                 **case,
+                "model": MODEL,
                 "choice": intent["choice"],
                 "confidence": intent["confidence"],
                 "p_in_scope": sum(intent["probabilities"][o] for o in in_scope),
@@ -94,6 +103,8 @@ def main():
 
 def report(rows, out):
     print(f"\nResults: {out}")
+    costs = [r["cost"] for r in rows if r["cost"] is not None]
+    print(f"Model: {MODEL}; reported cost: {sum(costs) if costs else 'not reported'}")
     matched = sum(r["choice"] == r["option"] for r in rows)
     print(f"Option accuracy: {matched}/{len(rows)}")
     print("\nScope accuracy by threshold (in_scope when p_in_scope >= t):")

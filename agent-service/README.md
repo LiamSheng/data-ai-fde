@@ -28,7 +28,7 @@ curl -N localhost:8000/api/chat -H 'content-type: application/json' \
 ## Scope router
 
 Each message is first classified by a decision model (Clef, via Experiential
-Labs `POST /v1/systemone`, model `clef:free`) with one `choice` question
+Labs `POST /v1/systemone`, model `clef-flash` by default, `ROUTER_MODEL` to change) with one `choice` question
 (`src/agent_service/scope_question.json`, shared with the evaluation so what is
 measured is what runs). `p_in_scope` (the `_in_scope` options) at or above 0.5
 goes to the agent; below it gets a fixed reply.
@@ -51,6 +51,10 @@ cd agent-service && op run --env-file .env -- uv run python evals/run_scope_eval
 ```
 
 `evals/scope_cases.yaml` holds 62 labelled cases; answers go to `evals/results/`
-(git-ignored) so thresholds can be re-scored offline. `clef:free` is undocumented
-and the free pool allows 10 requests a minute (shared with the LLM free tier), so
-rate limiting in front of the service is still needed before it is public.
+(git-ignored) so thresholds can be re-scored offline. The eval uses the same
+model setting as the service (`DEFAULT_ROUTER_MODEL` in `config.py`, or
+`ROUTER_MODEL`); changing the model means re-running it. [2026-11-29] `clef:free`
+was withdrawn from this key without notice (403 `model_not_granted`); `GET
+/v1/models` lists the aliases a key may use. The free pool allows 10 requests a
+minute (shared with the LLM free tier), so rate limiting in front of the service
+is still needed before it is public.

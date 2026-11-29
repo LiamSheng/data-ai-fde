@@ -8,6 +8,11 @@ import os
 from dataclasses import dataclass
 
 EXPERIENTIAL_BASE_URL = "https://api.experientiallabs.ai/v1"
+# [2026-11-29] clef:free was withdrawn from this key (403 model_not_granted; GET
+# /v1/models lists only clef-flash). One definition, read by the service and by
+# evals/run_scope_eval.py, so what is evaluated is what runs (M2). Changing it
+# means re-running the scope eval (ADR 0001).
+DEFAULT_ROUTER_MODEL = "clef-flash"
 
 
 class ConfigError(RuntimeError):
@@ -41,9 +46,8 @@ class Settings:
             raise ConfigError("SCOPE_THRESHOLD must be between 0 and 1")
         return cls(
             explabs_api_key=_required("EXPLABS_API_KEY"),
-            # clef:free is undocumented (ADR 0001); the id is configurable so a
-            # change at Experiential is a setting, not a code change.
-            router_model=os.environ.get("ROUTER_MODEL", "clef:free"),
+            # Configurable so a change at Experiential is a setting, not a code change.
+            router_model=os.environ.get("ROUTER_MODEL", DEFAULT_ROUTER_MODEL),
             router_timeout_s=float(os.environ.get("ROUTER_TIMEOUT_S", "5")),
             scope_threshold=threshold,
             # SiliconFlow is the tier that must always exist: required, so a missing

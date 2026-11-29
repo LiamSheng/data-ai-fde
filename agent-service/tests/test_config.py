@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent_service.config import ConfigError, Settings
+from agent_service.config import DEFAULT_ROUTER_MODEL, ConfigError, Settings
 
 REQUIRED = {"EXPLABS_API_KEY": "x", "SILICONFLOW_API_KEY": "y"}
 
@@ -18,7 +18,8 @@ def env(monkeypatch):
 
 def test_defaults_when_only_the_keys_are_set(env):
     settings = Settings.from_env()
-    assert settings.router_model == "clef:free" and settings.scope_threshold == 0.5
+    assert settings.router_model == DEFAULT_ROUTER_MODEL == "clef-flash"
+    assert settings.scope_threshold == 0.5
     assert settings.llm_free_model == ""  # free LLM tier off unless configured
 
 
