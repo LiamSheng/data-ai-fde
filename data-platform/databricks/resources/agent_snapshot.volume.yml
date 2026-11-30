@@ -1,0 +1,10 @@
+resources:
+  volumes:
+    # Holds the agent's delay snapshot (contracts/agent-delay-snapshot), written by the
+    # slice Job's agent_snapshot task. The Gold schema itself is created by dbt.
+    agent_snapshot:
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema_prefix}_gold
+      name: agent
+      volume_type: MANAGED
+      comment: Agent delay snapshot, replaced whole after each slice run.

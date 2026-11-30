@@ -184,3 +184,16 @@ def test_a_snapshot_that_breaks_the_contract_refuses_to_load(tmp_path):
     path.write_text(json.dumps({"schema_version": 2}))
     with pytest.raises(SnapshotError, match="schema_version"):
         DelaySnapshot.load(path)
+
+
+def test_the_producer_s_contract_example_loads():
+    """The consumer side of contracts/agent-delay-snapshot: the example Databricks
+    tests its output against is one this reader accepts."""
+    from pathlib import Path
+
+    example = (
+        Path(__file__).resolve().parents[2]
+        / "data-platform/contracts/agent-delay-snapshot/examples/minimal.json"
+    )
+    snapshot = DelaySnapshot.load(example)
+    assert snapshot.route("099") == "99" and snapshot.data_as_of == "2026-11-25"

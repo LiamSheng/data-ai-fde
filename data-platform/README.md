@@ -103,7 +103,10 @@ Deploy `main` from the `main` branch; the `showcase` branch owns the `dev` deplo
 
 `transit_bronze_autoloader` (manual) is the only Bronze writer: run it first, then
 `transit_slice` (manual): `dbt build`,
-`dbt run-operation deploy_route_delay_summary` and `dbt docs generate`. Consume
+`dbt run-operation deploy_route_delay_summary` and `dbt docs generate`, then
+`agent_snapshot`, which writes the agent's delay snapshot
+(`contracts/agent-delay-snapshot`) to
+`/Volumes/workspace/transit_dev_gold/agent/delay_snapshot.json`. Consume
 Gold only after the whole run and its tests pass. The Genie space can only be
 created once its tables exist, so in a fresh workspace deploy, run the Job, then
 deploy again. To change the space, edit `databricks/genie/instructions.md` or
@@ -133,6 +136,18 @@ then dbt; a failed ingestion or health check stops the run before dbt, so Gold i
 only rebuilt from healthy Bronze. It is scheduled daily at 16:07 UTC (09:07
 Vancouver, after the Static capture), for cost, and deploys **paused** (`check_local.py` refuses anything else). Resuming is a cost decision:
 do it by hand in the Jobs UI (a development-mode deploy pauses it again).
+
+**Agent snapshot.** `agent_route_hour_delay`, `agent_route_keys` and
+`agent_day_types` give the agent `route_delay_summary`'s answers per route, Day
+type and hour, built by the function's own macro (`route_delay_summary_rows`), so
+the agent quotes what the function would answer. The function is not called per
+row with `LATERAL`: Photon fails to compile that on a SQL warehouse
+(`PHOTON_EXPR_COMPILATION_FAILED`, checked 2026-11-30). The Day types cover
+yesterday to 90 days ahead of the build; while the schedule stays paused the
+snapshot ages, and after 90 days the agent reports an error for trips instead of
+guessing a Day type. Fetch it for local runs with
+`databricks fs cp dbfs:/Volumes/workspace/transit_dev_gold/agent/delay_snapshot.json
+../agent-service/data/ --profile transit-dev`.
 
 **Health check** (task `health_check`, fails the run and emails the deployer):
 

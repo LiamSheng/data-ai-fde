@@ -426,3 +426,65 @@ unit_tests:
       rows:
         - {service_date: '2026-10-12', day_type: sunday}
         - {service_date: '2026-12-28', day_type: saturday}
+  # Agent delay snapshot [2026-11-30]: keys resolve exactly as route_delay_summary
+  # would resolve them. A bus long name does not (the function matches buses by
+  # number); a group alias naming two lines is left out.
+  - name: agent_route_keys_resolve_like_the_function
+    model: agent_route_keys
+    given:
+      - input: ref('dim_routes')
+        rows:
+          - {route_id: '6641', route_short_name: '099', route_long_name: Broadway, route_display_name: '99'}
+          - {route_id: '30053', route_short_name: '', route_long_name: Expo Line, route_display_name: Expo Line}
+          - {route_id: '13686', route_short_name: null, route_long_name: Canada Line, route_display_name: Canada Line}
+      - input: ref('route_aliases')
+        rows:
+          - {alias: B-Line, route_id: '6641'}
+          - {alias: 天车, route_id: '13686'}
+          - {alias: 天车, route_id: '30053'}
+    expect:
+      rows:
+        - {route_key: '099', route_display_name: '99'}
+        - {route_key: '99', route_display_name: '99'}
+        - {route_key: b-line, route_display_name: '99'}
+        - {route_key: expo line, route_display_name: Expo Line}
+        - {route_key: canada line, route_display_name: Canada Line}
+  # Every route x day type x hour gets a row; an hour without samples is a row with
+  # zero counts, not a missing row (the agent treats a missing row as a broken file).
+  # Two hours instead of 24 keep the expectation readable.
+  - name: agent_hour_grid_has_a_row_for_every_hour
+    model: agent_route_hour_delay
+    overrides:
+      vars: {agent_snapshot_hours: [8, 9]}
+    given:
+      - input: ref('dim_routes')
+        rows:
+          - {route_id: '6641', route_short_name: '099', route_long_name: Broadway, route_display_name: '99'}
+      - input: ref('route_aliases')
+        rows: []
+      - input: ref('fct_trip_delay_sample')
+        rows:
+          - {route_id: '6641', service_date: '2026-10-13', day_type: weekday, observation_hour: 8, trip_id: T1, current_delay_seconds: 60, is_late: false, is_suspect_delay: false}
+    expect:
+      rows:
+        - {requested_route: '99', route_display_name: '99', day_type: weekday, hour: 8, sample_count: 1, trip_count: 1, is_sufficient: false}
+        - {requested_route: '99', route_display_name: '99', day_type: weekday, hour: 9, sample_count: 0, trip_count: 0, is_sufficient: false}
+        - {requested_route: '99', route_display_name: '99', day_type: saturday, hour: 8, sample_count: 0, trip_count: 0, is_sufficient: false}
+        - {requested_route: '99', route_display_name: '99', day_type: saturday, hour: 9, sample_count: 0, trip_count: 0, is_sufficient: false}
+        - {requested_route: '99', route_display_name: '99', day_type: sunday, hour: 8, sample_count: 0, trip_count: 0, is_sufficient: false}
+        - {requested_route: '99', route_display_name: '99', day_type: sunday, hour: 9, sample_count: 0, trip_count: 0, is_sufficient: false}
+  # Christmas 2026 is a Friday that the Static calendar runs as Sunday service.
+  - name: agent_day_types_take_overrides_before_the_day_of_week
+    model: agent_day_types
+    overrides:
+      vars: {agent_snapshot_from: "date'2026-12-24'", agent_snapshot_days: 2}
+    given:
+      - input: ref('service_date_overrides')
+        rows:
+          - {service_date: '2026-12-25', day_type: sunday}
+    expect:
+      rows:
+        - {service_date: '2026-12-23', day_type: weekday}
+        - {service_date: '2026-12-24', day_type: weekday}
+        - {service_date: '2026-12-25', day_type: sunday}
+        - {service_date: '2026-12-26', day_type: saturday}

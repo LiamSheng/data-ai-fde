@@ -4,7 +4,7 @@ resources:
       name: transit-realtime-slice-${bundle.target}
       description: >-
         Bronze ingestion (runs transit_bronze_autoloader, the only Bronze writer),
-        then checked SQL transformations. A failed ingestion or health check stops
+        then checked SQL transformations, then the agent's delay snapshot. A failed ingestion or health check stops
         the run before dbt, so Gold is only rebuilt from healthy Bronze.
       max_concurrent_runs: 1
       timeout_seconds: 9000
@@ -21,6 +21,9 @@ resources:
         on_failure:
           - ${workspace.current_user.userName}
       environments:
+        - environment_key: agent_snapshot
+          spec:
+            environment_version: "4"
         - environment_key: transformations
           spec:
             environment_version: "4"
@@ -58,3 +61,20 @@ resources:
                 dbt run-operation deploy_route_delay_summary --vars '{"bronze_catalog":"${var.catalog}","bronze_schema":"${var.schema_prefix}_bronze","reference_static_sha256":"${var.reference_static_sha256}"}'
               - >-
                 dbt docs generate --vars '{"bronze_catalog":"${var.catalog}","bronze_schema":"${var.schema_prefix}_bronze","reference_static_sha256":"${var.reference_static_sha256}"}'
+        # After Gold is rebuilt: the agent's delay snapshot (contracts/agent-delay-snapshot).
+        # A document that breaks the contract fails this task and keeps the last file.
+        - task_key: agent_snapshot
+          depends_on:
+            - task_key: dbt_build
+          environment_key: agent_snapshot
+          timeout_seconds: 900
+          max_retries: 0
+          retry_on_timeout: false
+          disable_auto_optimization: true
+          notebook_task:
+            source: WORKSPACE
+            notebook_path: ../agent_snapshot/export_snapshot.py
+            base_parameters:
+              catalog: ${var.catalog}
+              gold_schema: ${var.schema_prefix}_gold
+              snapshot_path: /Volumes/${var.catalog}/${var.schema_prefix}_gold/agent/delay_snapshot.json

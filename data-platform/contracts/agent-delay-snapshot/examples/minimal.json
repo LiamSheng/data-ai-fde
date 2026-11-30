@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-11-26T16:20:00Z",
+  "data_as_of": "2026-11-25",
+  "route_keys": {"099": "99", "99": "99", "b-line": "99"},
+  "day_types": {"2026-12-01": "weekday", "2026-12-25": "sunday"},
+  "delays": [
+    {"route_display_name": "99", "day_type": "weekday", "hour": 8, "sample_count": 214, "trip_count": 41, "service_date_count": 9, "first_service_date": "2026-11-10", "last_service_date": "2026-11-25", "is_sufficient": true, "median_delay_seconds": 120, "p90_delay_seconds": 390, "late_sample_share": 0.12},
+    {"route_display_name": "99", "day_type": "sunday", "hour": 3, "sample_count": 0, "trip_count": 0, "service_date_count": 0, "first_service_date": null, "last_service_date": null, "is_sufficient": false, "median_delay_seconds": null, "p90_delay_seconds": null, "late_sample_share": null}
+  ]
+}

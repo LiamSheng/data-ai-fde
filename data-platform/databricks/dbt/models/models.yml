@@ -101,6 +101,38 @@ models:
           - accepted_values:
               arguments:
                 values: [unverified_reference]
+  - name: agent_route_hour_delay
+    description: >-
+      route_delay_summary for every route, Day type and hour, from the function's own
+      macro; the agent's delay snapshot (contracts/agent-delay-snapshot).
+    data_tests:
+      - unique_key:
+          arguments:
+            columns: [requested_route, day_type, hour]
+    columns:
+      - name: route_display_name
+        description: Equals requested_route, since a display name resolves to itself.
+        data_tests: [not_null]
+      - name: hour
+        data_tests: [not_null]
+  - name: agent_route_keys
+    description: Strings that the function resolves to exactly one route, with that route.
+    columns:
+      - name: route_key
+        data_tests: [unique, not_null]
+      - name: route_display_name
+        data_tests: [not_null]
+  - name: agent_day_types
+    description: Day type of each date from yesterday to 90 days ahead, by the fact's rule.
+    columns:
+      - name: service_date
+        data_tests: [unique, not_null]
+      - name: day_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [weekday, saturday, sunday]
   - name: snapshot_status
     columns:
       - name: attempt_id

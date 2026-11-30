@@ -51,40 +51,83 @@ return
 {#
   Parameters are named route_delay_summary.<name>: Databricks resolves an unqualified
   name to a column first, and day_type is also a column of the fact.
+
+  [2026-11-30] The body is route_delay_summary_rows() over a one-row request, so the
+  function and the agent snapshot (models/gold/agent_route_hour_delay.sql) share one
+  definition (M2). Calling the function per row with LATERAL is not an option: on a
+  SQL warehouse Photon fails to compile it (PHOTON_EXPR_COMPILATION_FAILED, XX000).
 #}
 {% macro route_delay_summary_query() -%}
 {%- set param = 'route_delay_summary.' -%}
+select {{ route_delay_summary_columns() }}
+from (
+{{ route_delay_summary_rows(
+    "select 0 as request_id, " ~ param ~ "route as route, " ~ param ~ "day_type as day_type, "
+    ~ param ~ "start_hour as start_hour, " ~ param ~ "end_hour as end_hour, "
+    ~ param ~ "min_trips as min_trips, " ~ param ~ "min_service_dates as min_service_dates"
+) }}
+) as summary
+{%- endmacro %}
+
+{% macro route_delay_summary_columns() -%}
+route_display_name, day_type, start_hour, end_hour,
+    sample_count, trip_count, service_date_count,
+    first_service_date, last_service_date,
+    is_sufficient, median_delay_seconds, p90_delay_seconds, late_sample_share
+{%- endmacro %}
+
+{#
+  The route a request's route string names: its display name without leading zeros
+  ("099" is "99"), or an alias as written; both ignore case and surrounding spaces.
+  `request` must have request_id and route_key (lowered and trimmed).
+#}
+{% macro route_delay_summary_resolve(request) -%}
+    select q.request_id, d.route_id, d.route_display_name
+    from {{ request }} q
+    join {{ ref('dim_routes') }} d
+        on lower(d.route_display_name)
+            = coalesce(nullif(trim(LEADING '0' FROM q.route_key), ''), q.route_key)
+    union
+    select q.request_id, d.route_id, d.route_display_name
+    from {{ request }} q
+    join {{ ref('route_aliases') }} a on lower(trim(a.alias)) = q.route_key
+    join {{ ref('dim_routes') }} d on a.route_id = d.route_id
+{%- endmacro %}
+
+{#
+  One summary row per request, also for a request whose route matches nothing (a
+  null route_display_name) or that has no samples (zero counts). `requests` is a
+  query with request_id, route, day_type, start_hour, end_hour, min_trips and
+  min_service_dates. It only filters, applies the Sufficient evidence gate and
+  aggregates; every measurement rule lives in fct_trip_delay_sample.
+#}
+{% macro route_delay_summary_rows(requests) -%}
 with request as (
     select
-        lower(trim({{ param }}route)) as route_key,
-        lower(trim({{ param }}day_type)) as day_type
+        request_id, start_hour, end_hour, min_trips, min_service_dates,
+        lower(trim(route)) as route_key,
+        lower(trim(day_type)) as day_type
+    from ({{ requests }}) as requested
 ),
--- A display name matches without leading zeros ("099" is "99"), an alias as written;
--- both ignore case and surrounding spaces.
 routes as (
-    select d.route_id, d.route_display_name
-    from {{ ref('dim_routes') }} d
-    cross join request q
-    where lower(d.route_display_name)
-        = coalesce(nullif(trim(LEADING '0' FROM q.route_key), ''), q.route_key)
-    union
-    select d.route_id, d.route_display_name
-    from {{ ref('route_aliases') }} a
-    join {{ ref('dim_routes') }} d on a.route_id = d.route_id
-    cross join request q
-    where lower(trim(a.alias)) = q.route_key
+{{ route_delay_summary_resolve('request') }}
 ),
 samples as (
-    select s.*
-    from {{ ref('fct_trip_delay_sample') }} s
-    join routes r on s.route_id = r.route_id
-    cross join request q
+    select
+        q.request_id, s.service_date, s.trip_id, s.current_delay_seconds,
+        s.is_suspect_delay, s.is_late
+    from request q
+    join routes r on r.request_id = q.request_id
+    join {{ ref('fct_trip_delay_sample') }} s on s.route_id = r.route_id
     where s.day_type = q.day_type
-        and s.observation_hour >= {{ param }}start_hour
-        and s.observation_hour < {{ param }}end_hour
+        and s.observation_hour >= q.start_hour
+        and s.observation_hour < q.end_hour
 ),
+-- Aggregated over the samples present, then joined back to every request: a
+-- request without samples gets zero counts rather than no row.
 evidence as (
     select
+        request_id,
         count(*) as sample_count,
         -- A trip is a trip_id on one service date; the same trip_id runs every day.
         count(distinct service_date, trip_id) as trip_count,
@@ -100,27 +143,44 @@ evidence as (
         ) as p90_delay_seconds,
         avg(case when is_late then 1 else 0 end) as late_sample_share
     from samples
+    group by request_id
+),
+names as (
+    select
+        request_id,
+        nullif(array_join(sort_array(collect_set(route_display_name)), ', '), '')
+            as route_display_name
+    from routes
+    group by request_id
 ),
 judged as (
     select
-        e.*,
-        e.trip_count >= {{ param }}min_trips
-            and e.service_date_count >= {{ param }}min_service_dates as is_sufficient
-    from evidence e
+        q.request_id,
+        n.route_display_name,
+        q.day_type,
+        q.start_hour,
+        q.end_hour,
+        coalesce(e.sample_count, 0) as sample_count,
+        coalesce(e.trip_count, 0) as trip_count,
+        coalesce(e.service_date_count, 0) as service_date_count,
+        e.first_service_date,
+        e.last_service_date,
+        coalesce(e.trip_count, 0) >= q.min_trips
+            and coalesce(e.service_date_count, 0) >= q.min_service_dates as is_sufficient,
+        e.median_delay_seconds,
+        e.p90_delay_seconds,
+        e.late_sample_share
+    from request q
+    left join evidence e on e.request_id = q.request_id
+    left join names n on n.request_id = q.request_id
 )
 select
-    (
-        select nullif(array_join(sort_array(collect_set(route_display_name)), ', '), '')
-        from routes
-    ) as route_display_name,
-    (select day_type from request) as day_type,
-    {{ param }}start_hour as start_hour,
-    {{ param }}end_hour as end_hour,
-    j.sample_count, j.trip_count, j.service_date_count,
-    j.first_service_date, j.last_service_date,
-    j.is_sufficient,
-    case when j.is_sufficient then j.median_delay_seconds end as median_delay_seconds,
-    case when j.is_sufficient then j.p90_delay_seconds end as p90_delay_seconds,
-    case when j.is_sufficient then j.late_sample_share end as late_sample_share
-from judged j
+    request_id, route_display_name, day_type, start_hour, end_hour,
+    sample_count, trip_count, service_date_count,
+    first_service_date, last_service_date,
+    is_sufficient,
+    case when is_sufficient then median_delay_seconds end as median_delay_seconds,
+    case when is_sufficient then p90_delay_seconds end as p90_delay_seconds,
+    case when is_sufficient then late_sample_share end as late_sample_share
+from judged
 {%- endmacro %}
