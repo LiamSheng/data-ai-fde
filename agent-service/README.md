@@ -67,3 +67,32 @@ model setting (`DEFAULT_ROUTER_MODEL` in `config.py`, or `ROUTER_MODEL`); changi
 the model or the question means re-running it. On the free tier (200 requests a
 minute, 10,000 a day) Google uses the inputs to improve its products; rate
 limiting in front of the service is still needed before it is public.
+
+## Trip planning (in progress)
+
+`plan_trip` answers "how do I get from A to B" with Google's transit routes and
+Gold's delay history (design: `docs/agent/plan-trip-contract.md`, outside Git).
+Built so far: the deterministic core (`trip_plan.py`) and the delay snapshot
+reader (`delay_snapshot.py`); the Routes client, the snapshot export and the
+tool-calling loop come next.
+
+- Every number comes from `route_delay_summary` itself, exported per route, day
+  type and hour; the route keys and day types come from the same dbt models. The
+  service re-implements no measurement rule, route matching or calendar.
+- Each leg's delay has a status (`ok`, `insufficient`, `unmatched`, `error`);
+  numbers only with `ok`, never 0 in place of "no data".
+- A missing or malformed snapshot stops startup.
+
+Intentionally not protected: delays are measured at a vehicle's next stop, not at
+the transfer stop; the connecting vehicle's own lateness is ignored, so transfer
+risk errs on the cautious side; the local date stands in for the service date
+after midnight; a leg is judged by the one-hour window it falls in.
+
+### Time zone
+
+Local hours are computed with the `tzdata` package pinned in `pyproject.toml`,
+not the operating system's zone files, which an image may carry out of date. Gold's
+`observation_hour` comes from Databricks' own rules (`convert_timezone`), so after
+any change to Vancouver's rules check that both sides agree, for example that
+`convert_timezone('UTC', 'America/Vancouver', timestamp'2026-12-01 16:00:00')` is
+09:00 in Databricks as it is here.
