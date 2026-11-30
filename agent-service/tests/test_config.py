@@ -4,7 +4,7 @@ import pytest
 
 from agent_service.config import DEFAULT_ROUTER_MODEL, ConfigError, Settings
 
-REQUIRED = {"GEMINI_API_KEY": "x", "SILICONFLOW_API_KEY": "y"}
+REQUIRED = {"GEMINI_API_KEY": "x", "SILICONFLOW_API_KEY": "y", "GOOGLE_MAPS_API_KEY": "z"}
 
 
 @pytest.fixture

@@ -5,7 +5,7 @@
  * Text from the server is set with textContent, never innerHTML: it is model output.
  */
 import {
-  applyEvent, emptyTurn, parseEvents, recentHistory,
+  applyEvent, emptyTurn, parseEvents, recentHistory, statusLine,
   type AssistantTurn, type HistoryTurn,
 } from './chat-stream';
 
@@ -35,6 +35,14 @@ export function startChat(doc: Document, url = CHAT_URL): void {
 
   function render(el: HTMLElement, turn: AssistantTurn, note: string | null) {
     el.textContent = turn.text;
+    // Plain for now; the animated thinking indicator comes later (docs/planning, 2026-11-30).
+    const status = note ? null : statusLine(turn);
+    if (status) {
+      const line = doc.createElement('span');
+      line.className = 'chat-message__status';
+      line.textContent = status;
+      el.append(line);
+    }
     const message = note ?? turn.error?.message ?? null;
     if (message) {
       const line = doc.createElement('span');
@@ -124,6 +132,10 @@ export function startChat(doc: Document, url = CHAT_URL): void {
         r?.source === 'unavailable' ? 'error' : undefined],
       ['provider', p ? `${p.name} · ${p.model}${p.skipped.length ? ` · skipped ${p.skipped.map(([n, why]) => `${n} (${why})`).join(', ')}` : ''}` : '—',
         p?.skipped.length ? 'warn' : undefined],
+      ['tools', turn.tools.length
+        ? turn.tools.map((t) => `${t.name} · ${t.status ?? 'running'}${t.ms === null ? '' : ` · ${t.ms} ms`}`).join('; ')
+        : '—',
+        turn.tools.some((t) => t.status !== null && !['ok', 'no_routes', 'out_of_area'].includes(t.status)) ? 'warn' : undefined],
       ['tokens', turn.usage ? `${turn.usage.input_tokens} in · ${turn.usage.output_tokens} out` : '—'],
       ['timing', `first text ${timing.firstTextMs ?? '—'} ms · total ${timing.totalMs} ms`],
       ['result', note ?? (turn.error ? `${turn.reason} · ${turn.error.code}` : turn.reason ?? '—'),

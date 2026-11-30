@@ -1,7 +1,7 @@
 /**
  * The chat's pure logic: reading agent-service's server-sent events and folding them into one
  * assistant turn. No DOM and no network here (chat-client.ts wires those), so it is tested on its own.
- * Event contract: agent-service/src/agent_service/app.py (meta, router, provider, delta, usage, error, done).
+ * Event contract: agent-service/src/agent_service/app.py (meta, router, provider, tool, delta, usage, error, done).
  */
 
 export interface StreamEvent { event: string; data: Record<string, unknown> }
@@ -41,6 +41,8 @@ export interface RouterInfo {
 }
 export interface ProviderInfo { name: string; model: string; skipped: [string, string][] }
 export interface UsageInfo { input_tokens: number; output_tokens: number }
+/** One tool call; status and ms arrive with its "end" event. */
+export interface ToolInfo { id: string; name: string; status: string | null; ms: number | null }
 
 export interface AssistantTurn {
   text: string;
@@ -51,10 +53,29 @@ export interface AssistantTurn {
   router: RouterInfo | null;
   provider: ProviderInfo | null;
   usage: UsageInfo | null;
+  tools: ToolInfo[];
 }
 
 export function emptyTurn(): AssistantTurn {
-  return { text: '', reason: null, error: null, requestId: null, router: null, provider: null, usage: null };
+  return { text: '', reason: null, error: null, requestId: null, router: null, provider: null, usage: null, tools: [] };
+}
+
+function applyTool(tools: ToolInfo[], data: Record<string, unknown>): ToolInfo[] {
+  const id = String(data.id);
+  if (data.phase === 'start') return [...tools, { id, name: String(data.name), status: null, ms: null }];
+  return tools.map((t) => (t.id === id ? { ...t, status: String(data.status), ms: Number(data.ms) } : t));
+}
+
+const TOOL_LABELS: Record<string, string> = { plan_trip: 'Finding routes…' };
+
+/**
+ * What to show while no answer text has arrived: the running tool's label, else "Thinking…". Null once
+ * text streams or the turn ends. Labels follow the server's events, never a guess about progress.
+ */
+export function statusLine(turn: AssistantTurn): string | null {
+  if (turn.text || turn.reason !== null || turn.error) return null;
+  const running = turn.tools.findLast((t) => t.status === null);
+  return running ? (TOOL_LABELS[running.name] ?? 'Working…') : 'Thinking…';
 }
 
 /** Folds one event into the turn. Unknown events are ignored, so the server can add events first. */
@@ -63,6 +84,7 @@ export function applyEvent(turn: AssistantTurn, { event, data }: StreamEvent): A
     case 'meta': return { ...turn, requestId: String(data.request_id) };
     case 'router': return { ...turn, router: data as unknown as RouterInfo };
     case 'provider': return { ...turn, provider: data as unknown as ProviderInfo };
+    case 'tool': return { ...turn, tools: applyTool(turn.tools, data) };
     case 'delta': return { ...turn, text: turn.text + String(data.text ?? '') };
     case 'usage': return { ...turn, usage: data as unknown as UsageInfo };
     case 'error': return { ...turn, error: { code: String(data.code), message: String(data.message ?? '') } };

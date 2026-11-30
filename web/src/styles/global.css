@@ -302,7 +302,7 @@ select:focus-visible {
 }
 .chat-message--user { align-self: flex-end; background: var(--color-accent); color: var(--color-accent-ink); }
 .chat-message--assistant { align-self: flex-start; background: var(--color-paper); color: var(--color-ink); border: var(--rule-hair) solid var(--color-rule); }
-.chat-message--assistant[data-state='streaming']:empty::after { content: '…'; color: var(--color-muted); }
+.chat-message__status { color: var(--color-muted); }
 .chat-message__error { color: var(--color-error); }
 .chat-form { display: flex; gap: var(--space-xs); align-items: flex-end; }
 .chat-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

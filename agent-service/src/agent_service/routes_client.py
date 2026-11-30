@@ -1,0 +1,83 @@
+"""Google Routes API (computeRoutes, TRANSIT) for plan_trip.
+
+Same failure rules as the scope router: one retry, only for a 5xx or a failed
+connection; the reason keeps the status and Google's short error code (for
+example "HTTP 403 PERMISSION_DENIED"), never the body, which can echo the user's
+addresses back into logs.
+
+The field mask asks only for what trip_plan reads (it also decides the billed
+SKU). The probe of 2026-11-30 (docs/agent/exploration-routes-api-probe.md)
+showed the shape; staticDuration on walking steps is what the transfer slack
+subtracts.
+"""
+
+import re
+from datetime import UTC, datetime
+
+import httpx
+
+URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
+FIELD_MASK = ",".join(
+    [
+        "routes.duration",
+        "routes.legs.steps.travelMode",
+        "routes.legs.steps.staticDuration",
+        "routes.legs.steps.transitDetails",
+    ]
+)
+TIMEOUT_S = 10.0
+_CODE = re.compile(r"[A-Za-z_]{1,40}")
+
+
+class RoutesError(RuntimeError):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class RoutesClient:
+    def __init__(self, client: httpx.AsyncClient, api_key: str):
+        self._client, self._key = client, api_key
+
+    async def transit(self, origin: str, destination: str, depart_at: datetime) -> dict:
+        """depart_at must be aware; it is sent as UTC (Google's "Z" timestamps)."""
+        if depart_at.tzinfo is None:
+            raise ValueError("depart_at must carry a time zone")
+        body = {
+            "origin": {"address": origin},
+            "destination": {"address": destination},
+            "travelMode": "TRANSIT",
+            "computeAlternativeRoutes": True,
+            "departureTime": depart_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "languageCode": "en",
+        }
+        try:
+            try:
+                return await self._post(body)
+            except (httpx.ConnectError, httpx.HTTPStatusError) as error:
+                if isinstance(error, httpx.HTTPStatusError) and error.response.status_code < 500:
+                    raise
+                return await self._post(body)
+        except httpx.HTTPStatusError as error:
+            raise RoutesError(_describe(error.response)) from None
+        except (httpx.HTTPError, ValueError) as error:
+            raise RoutesError(type(error).__name__) from None
+
+    async def _post(self, body: dict) -> dict:
+        response = await self._client.post(
+            URL,
+            json=body,
+            headers={"X-Goog-Api-Key": self._key, "X-Goog-FieldMask": FIELD_MASK},
+            timeout=TIMEOUT_S,
+        )
+        response.raise_for_status()
+        return response.json()
+
+
+def _describe(response: httpx.Response) -> str:
+    try:
+        status = response.json().get("error", {}).get("status")
+    except (ValueError, AttributeError):
+        status = None
+    code = status if isinstance(status, str) and _CODE.fullmatch(status) else None
+    return f"HTTP {response.status_code} {code}" if code else f"HTTP {response.status_code}"

@@ -24,7 +24,7 @@ class Fake:
     def __init__(self, name, script):
         self.name, self.model, self.script = name, f"{name}-model", script
 
-    async def stream(self, messages):
+    async def stream(self, messages, tools=None):
         for step in self.script:
             if isinstance(step, Exception):
                 raise step

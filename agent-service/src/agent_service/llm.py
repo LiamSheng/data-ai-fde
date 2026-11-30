@@ -5,10 +5,16 @@ SiliconFlow. Both speak the OpenAI API, so a tier is a base URL, a key and a
 model id; nothing else in the service knows which provider answered, except
 through the events this module yields.
 
-Fallback happens only *before the first text*. A provider that fails after it
-has streamed part of an answer is not replaced: the next provider would start a
-different answer, and the user would see two half-answers glued together. That
-case ends the stream with LLMStreamInterrupted, and the caller reports it (M1).
+Fallback happens only *before the first output*: text, or [2026-11-30] a tool
+call. A provider that fails after it has streamed part of an answer is not
+replaced: the next provider would start a different answer, and the user would
+see two half-answers glued together. That case ends the stream with
+LLMStreamInterrupted, and the caller reports it (M1).
+
+One stream() call is one model turn. Tool calls arrive in fragments (an id and a
+name, then the arguments a few characters at a time); the provider assembles
+them and yields each complete ToolCall after the turn ends, so the agent loop
+never sees half an argument string.
 """
 
 from collections.abc import AsyncIterator, Sequence
@@ -58,7 +64,46 @@ class Usage:
     output_tokens: int
 
 
-LLMEvent = ProviderSelected | TextDelta | Usage
+@dataclass(frozen=True)
+class ToolCall:
+    """One complete tool call from a model turn; `arguments` is the raw JSON text."""
+
+    id: str
+    name: str
+    arguments: str
+
+
+LLMEvent = ProviderSelected | TextDelta | Usage | ToolCall
+
+
+class ToolCallAssembler:
+    """Joins streamed tool-call fragments, keyed by their index in the turn."""
+
+    def __init__(self):
+        self._calls: dict[int, dict] = {}
+
+    def add(self, fragments) -> None:
+        for fragment in fragments or ():
+            call = self._calls.setdefault(fragment.index, {"id": "", "name": "", "arguments": ""})
+            if fragment.id:
+                call["id"] = fragment.id
+            function = fragment.function
+            if function is not None:
+                if function.name:
+                    call["name"] += function.name
+                if function.arguments:
+                    call["arguments"] += function.arguments
+
+    def calls(self) -> list[ToolCall]:
+        complete = []
+        for index in sorted(self._calls):
+            call = self._calls[index]
+            if not call["id"] or not call["name"]:
+                # A call without an id or a name cannot be answered: the model could
+                # not match the result to it. Fail the turn rather than drop it.
+                raise ProviderError("incomplete tool call")
+            complete.append(ToolCall(call["id"], call["name"], call["arguments"] or "{}"))
+        return complete
 
 
 class OpenAICompatibleProvider:
@@ -70,22 +115,31 @@ class OpenAICompatibleProvider:
             base_url=base_url, api_key=api_key, timeout=timeout_s, max_retries=0
         )
 
-    async def stream(self, messages: Sequence[dict]) -> AsyncIterator[TextDelta | Usage]:
+    async def stream(
+        self, messages: Sequence[dict], tools: Sequence[dict] | None = None
+    ) -> AsyncIterator[TextDelta | Usage | ToolCall]:
         try:
             response = await self._client.chat.completions.create(
                 model=self.model,
                 messages=list(messages),
                 stream=True,
                 stream_options={"include_usage": True},
+                **({"tools": list(tools)} if tools else {}),
             )
             usage = None
+            assembler = ToolCallAssembler()
             async for chunk in response:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    yield TextDelta(chunk.choices[0].delta.content)
+                if chunk.choices:
+                    delta = chunk.choices[0].delta
+                    if delta.content:
+                        yield TextDelta(delta.content)
+                    assembler.add(delta.tool_calls)
                 # SiliconFlow repeats a running total on every chunk; others send it
                 # once at the end. Keep the last one and report it once.
                 if chunk.usage:
                     usage = Usage(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
+            for call in assembler.calls():
+                yield call
             if usage:
                 yield usage
         except openai.APIStatusError as error:
@@ -124,15 +178,17 @@ class FallbackChat:
         )
         return cls(tiers)
 
-    async def stream(self, messages: Sequence[dict]) -> AsyncIterator[LLMEvent]:
+    async def stream(
+        self, messages: Sequence[dict], tools: Sequence[dict] | None = None
+    ) -> AsyncIterator[LLMEvent]:
         skipped: list[tuple[str, str]] = []
         for provider in self._providers:
-            # "Started" means the user has seen text: only text makes switching
-            # unsafe. Usage or other bookkeeping before it does not count.
+            # "Started" means output left this turn: text the user saw, or a tool
+            # call the loop will act on. Usage before it does not count.
             started = False
             try:
-                async for event in provider.stream(messages):
-                    if isinstance(event, TextDelta) and not started:
+                async for event in provider.stream(messages, tools):
+                    if isinstance(event, TextDelta | ToolCall) and not started:
                         started = True
                         yield ProviderSelected(provider.name, provider.model, tuple(skipped))
                     if started:

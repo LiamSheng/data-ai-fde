@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseEvents, applyEvent, emptyTurn, recentHistory } from '../src/lib/chat-stream.ts';
+import { parseEvents, applyEvent, emptyTurn, recentHistory, statusLine } from '../src/lib/chat-stream.ts';
 
 const sse = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
@@ -75,4 +75,16 @@ test('history keeps the newest messages and drops empty ones', () => {
   assert.equal(kept.length, 10);
   assert.equal(kept.at(0).content, 'm4');
   assert.equal(kept.at(-1).content, 'm13');
+});
+
+test('tool events track each call, and the status line follows them until text arrives', () => {
+  let turn = emptyTurn();
+  assert.equal(statusLine(turn), 'Thinking…');
+  turn = applyEvent(turn, { event: 'tool', data: { phase: 'start', id: 'c1', name: 'plan_trip' } });
+  assert.equal(statusLine(turn), 'Finding routes…');
+  turn = applyEvent(turn, { event: 'tool', data: { phase: 'end', id: 'c1', name: 'plan_trip', status: 'ok', ms: 812 } });
+  assert.deepEqual(turn.tools, [{ id: 'c1', name: 'plan_trip', status: 'ok', ms: 812 }]);
+  assert.equal(statusLine(turn), 'Thinking…');
+  turn = applyEvent(turn, { event: 'delta', data: { text: 'Take the 99.' } });
+  assert.equal(statusLine(turn), null);
 });
