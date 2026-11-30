@@ -60,6 +60,11 @@ checkpoint_root = f"/Volumes/{catalog}/{schema}/checkpoints/landing_autoloader/v
 
 # COMMAND ----------
 
+# Published before Landing is scanned: availableNow takes the files present now,
+# so health_check measures coverage from here, not from its own run time.
+scan_started_utc = datetime.now(UTC).isoformat()
+dbutils.jobs.taskValues.set(key="scan_started_utc", value=scan_started_utc)
+
 spark.conf.set("spark.sql.session.timeZone", "UTC")
 spark.sql(f"CREATE SCHEMA IF NOT EXISTS {namespace}")
 spark.sql(f"CREATE VOLUME IF NOT EXISTS {namespace}.checkpoints")
@@ -119,6 +124,7 @@ result.update(
         "namespace": namespace,
         "checkpoint_root": checkpoint_root,
         "discover_from_utc": discover_from_utc,
+        "scan_started_utc": scan_started_utc,
         "finished_at_utc": datetime.now(UTC).isoformat(),
         "capture_attempts": [row.asDict() for row in attempts],
         "quarantine": bronze_autoloader.quarantine_summary(tables),

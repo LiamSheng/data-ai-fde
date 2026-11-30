@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bronze_health import health_problems, uncovered_audits
+from bronze_health import coverage_cutoff, health_problems, uncovered_audits
 
 NOW = datetime(2026, 11, 19, 20, 5, tzinfo=UTC)
 HOUR = timedelta(minutes=60)
@@ -113,3 +113,32 @@ class Coverage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoverageCutoffTest(unittest.TestCase):
+    """The settle window counts back from the scan start, not the check."""
+
+    def test_a_long_run_does_not_turn_files_written_during_it_into_gaps(self):
+        # 2026-11-30: the scan started 22:15:52, the check ran 22:53, and audits
+        # written at 22:20 were reported missing. They are the next run's work.
+        scan = datetime(2026, 11, 30, 22, 15, 52, tzinfo=UTC)
+        check = datetime(2026, 11, 30, 22, 53, tzinfo=UTC)
+        cutoff = coverage_cutoff(scan.isoformat(), check, timedelta(minutes=15))
+        self.assertEqual(cutoff, scan - timedelta(minutes=15))
+        written_during = [
+            ("audit/capture_attempts/x.json", scan + timedelta(minutes=4))
+        ]
+        self.assertEqual(uncovered_audits(written_during, [], None, cutoff), [])
+        written_before = [
+            ("audit/capture_attempts/y.json", scan - timedelta(minutes=20))
+        ]
+        self.assertEqual(
+            uncovered_audits(written_before, [], None, cutoff),
+            ["audit/capture_attempts/y.json"],
+        )
+
+    def test_a_missing_or_naive_scan_start_fails(self):
+        with self.assertRaisesRegex(ValueError, "scan start missing"):
+            coverage_cutoff("", NOW, timedelta(minutes=15))
+        with self.assertRaisesRegex(ValueError, "no time zone"):
+            coverage_cutoff("2026-11-30T22:15:52", NOW, timedelta(minutes=15))

@@ -18,12 +18,33 @@ The health_check notebook gathers the inputs and fails its task on any problem,
 so the job's failure notification delivers the alert.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from bronze_records import REALTIME_FEEDS
 
 # Refs named in the problem text; the run output lists them all.
 NAMED_UNCOVERED = 3
+
+
+def coverage_cutoff(scan_started_utc, now, settle):
+    """The `settled_before` for uncovered_audits: settle minutes before the
+    ingestion task started scanning Landing, never before the check itself.
+
+    Auto Loader runs with availableNow: it takes the files present when the scan
+    starts, so a file written later is the next run's work however long this run
+    takes. [2026-11-30] Measuring from the check instead raised six false gaps
+    when a backlog run took 37 minutes, longer than the settle window.
+    scan_started_utc is the ISO 8601 string the ingestion task publishes; a
+    missing or naive value fails, since guessing it would hide or invent gaps.
+    """
+    if not scan_started_utc:
+        raise ValueError(
+            "scan start missing: run health_check after landing_autoloader"
+        )
+    started = datetime.fromisoformat(scan_started_utc)
+    if started.tzinfo is None:
+        raise ValueError(f"scan start {scan_started_utc!r} has no time zone")
+    return min(started, now) - settle
 
 
 def uncovered_audits(landing, done_refs, start, settled_before):

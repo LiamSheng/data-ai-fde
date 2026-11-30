@@ -4,7 +4,7 @@
 # MAGIC Runs after the ingestion task. Fails when a realtime feed has no successful
 # MAGIC capture in Bronze newer than `max_capture_age_minutes`, when quarantined files
 # MAGIC are open, or when a Landing audit modified after `discover_from_utc` and more
-# MAGIC than `coverage_settle_minutes` ago is in neither capture_attempts nor
+# MAGIC than `coverage_settle_minutes` before the ingestion scan started is in neither capture_attempts nor
 # MAGIC quarantine, so the job's failure notification carries the alert
 # MAGIC (`bronze_health.py`).
 
@@ -16,7 +16,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import bronze_autoloader
-from bronze_health import health_problems, uncovered_audits
+from bronze_health import coverage_cutoff, health_problems, uncovered_audits
 from bronze_lib import SparkTables, identifier
 
 dbutils.widgets.text("catalog", "workspace")
@@ -81,7 +81,11 @@ for table in ("capture_attempts", "quarantine"):
             .distinct()
             .collect()
         ]
-uncovered = uncovered_audits(listed, done, start, now - timedelta(minutes=int(settle)))
+scan_started_utc = dbutils.jobs.taskValues.get(
+    taskKey="landing_autoloader", key="scan_started_utc", debugValue=""
+)
+settled_before = coverage_cutoff(scan_started_utc, now, timedelta(minutes=int(settle)))
+uncovered = uncovered_audits(listed, done, start, settled_before)
 problems = health_problems(
     last_success, quarantine, now, timedelta(minutes=int(max_age)), uncovered
 )
@@ -90,6 +94,7 @@ result = {
     "status": "FAIL" if problems else "PASS",
     "namespace": namespace,
     "checked_at_utc": now.isoformat(),
+    "coverage_settled_before_utc": settled_before.isoformat(),
     "last_success_utc": {
         feed: value.isoformat() for feed, value in last_success.items()
     },
