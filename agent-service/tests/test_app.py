@@ -14,20 +14,20 @@ from agent_service.llm import (
     TextDelta,
     Usage,
 )
-from agent_service.router import RouterDecision
+from agent_service.router import RouterDecision, RouterUnavailable
 
 
 class FakeRouter:
-    def __init__(self, in_scope=True, source="clef", broken=False):
-        self.in_scope, self.source, self.broken = in_scope, source, broken
+    def __init__(self, in_scope=True, unavailable=None, broken=False):
+        self.in_scope, self.unavailable, self.broken = in_scope, unavailable, broken
 
     async def classify(self, message):
         if self.broken:
             raise RuntimeError("bug")
+        if self.unavailable:
+            raise RouterUnavailable(self.unavailable, 0.02)
         p = 0.9 if self.in_scope else 0.1
-        return RouterDecision(
-            in_scope=self.in_scope, source=self.source, latency_s=0.01, p_in_scope=p
-        )
+        return RouterDecision(in_scope=self.in_scope, latency_s=0.01, p_in_scope=p)
 
 
 class FakeChat:
@@ -79,11 +79,16 @@ async def test_out_of_scope_gets_the_fixed_reply_in_the_users_language_without_t
     assert parsed[-1][1] == {"reason": "out_of_scope"} and chat.calls == []
 
 
-async def test_a_router_fallback_is_reported_and_still_answers():
-    response = await post(FakeRouter(source="fallback"), FakeChat(ANSWER), message="hi")
-    router_event = dict(events(response))["router"]
-    assert router_event["source"] == "fallback"
-    assert events(response)[-1][1]["reason"] == "answered"
+async def test_without_a_router_decision_the_llm_is_never_called():
+    """The core invariant of the scope gate: it fails closed."""
+    chat = FakeChat(ANSWER)
+    response = await post(FakeRouter(unavailable="HTTP 429"), chat, message="99 路晚点吗")
+    parsed = events(response)
+    assert [name for name, _ in parsed] == ["meta", "router", "error", "done"]
+    assert parsed[1][1]["source"] == "unavailable" and parsed[1][1]["in_scope"] is None
+    assert parsed[1][1]["error"] == "HTTP 429"
+    assert parsed[2][1] == {"code": "router_unavailable", "message": replies.UNAVAILABLE["zh"]}
+    assert parsed[-1][1] == {"reason": "error"} and chat.calls == []
 
 
 @pytest.mark.parametrize(

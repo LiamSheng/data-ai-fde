@@ -3,6 +3,7 @@
 Event order for one request:
   meta      {request_id}                      first, so a client can report it
   router    {in_scope, p_in_scope, choice, source, latency_ms, error}
+            source "clef", or "unavailable" (then in_scope is null and error set)
   provider  {name, model, skipped}            only when the LLM is called
   delta     {text}                            repeated
   usage     {input_tokens, output_tokens}     when the provider reports it
@@ -11,6 +12,10 @@ Event order for one request:
 
 The stream ends with `done` on every path, including failures, so the client
 never waits on a stream that silently stopped.
+
+Invariant [2026-11-29]: the LLM is called only after a Clef decision that the
+message is in scope. Without a decision the request ends with error code
+router_unavailable (router.py, "Failure policy").
 """
 
 import json
@@ -37,7 +42,7 @@ from agent_service.llm import (
     Usage,
 )
 from agent_service.prompts import system_prompt
-from agent_service.router import ScopeRouter
+from agent_service.router import RouterUnavailable, ScopeRouter
 
 log = logging.getLogger("agent_service")
 
@@ -122,17 +127,37 @@ async def answer(router: ScopeRouter, chat: FallbackChat, body: ChatRequest) -> 
 
 
 async def _answer_events(router, chat, body: ChatRequest, lang: str, summary: dict):
-    decision = await router.classify(body.message)
-    summary["router"] = {"source": decision.source, "p": decision.p_in_scope}
+    try:
+        decision = await router.classify(body.message)
+    except RouterUnavailable as error:
+        latency_ms = round(error.latency_s * 1000)
+        summary["router"] = {"source": "unavailable", "error": error.reason, "ms": latency_ms}
+        yield sse(
+            "router",
+            {
+                "in_scope": None,
+                "p_in_scope": None,
+                "choice": None,
+                "source": "unavailable",
+                "latency_ms": latency_ms,
+                "error": error.reason,
+            },
+        )
+        yield sse("error", {"code": "router_unavailable", "message": replies.UNAVAILABLE[lang]})
+        return
+    latency_ms = round(decision.latency_s * 1000)
+    # Router latency goes in the summary line so the timeout can be set from its
+    # distribution rather than a guess.
+    summary["router"] = {"source": "clef", "p": decision.p_in_scope, "ms": latency_ms}
     yield sse(
         "router",
         {
             "in_scope": decision.in_scope,
             "p_in_scope": decision.p_in_scope,
             "choice": decision.choice,
-            "source": decision.source,
-            "latency_ms": round(decision.latency_s * 1000),
-            "error": decision.error,
+            "source": "clef",
+            "latency_ms": latency_ms,
+            "error": None,
         },
     )
     if not decision.in_scope:
