@@ -22,4 +22,5 @@ CLAUDE.md
 
 # Router eval answers (local evidence, re-scored offline)
 agent-service/evals/results/
+agent-service/probes/out/
 __pycache__/
