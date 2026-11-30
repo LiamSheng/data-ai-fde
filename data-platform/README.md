@@ -155,7 +155,7 @@ guessing a Day type. Fetch it for local runs with
 |---|---|---|
 | Freshness: each realtime feed's latest successful capture in Bronze is under `max_capture_age_minutes` (60) old | stopped collector, expired API key, stalled ingestion | Static schedule (captured daily) |
 | Open quarantine | a file broke the contract and nobody replayed or waived it | |
-| Coverage: lists Landing's audit prefixes directly; every audit modified after `discover_from_utc` and more than `coverage_settle_minutes` (15) ago must be in `capture_attempts` or `quarantine` | discovered but not written, and never discovered by Auto Loader | audits up to `discover_from_utc` (outside Bronze by design); the last 15 minutes (next run's work) |
+| Coverage: lists Landing's audit prefixes directly; every audit modified after `discover_from_utc` and more than `coverage_settle_minutes` (15) before the ingestion scan started must be in `capture_attempts` or `quarantine` | discovered but not written, and never discovered by Auto Loader | audits up to `discover_from_utc` (outside Bronze by design); audits written from 15 minutes before the scan onward, however long the run takes (next run's work; measured from the check until 2026-11-30, which flagged files written during a 37-minute backlog run) |
 
 Coverage lists every audit on every run, so its cost grows with Landing
 (about 430 audits a day). Split it into a cheap per-run check and a daily full
