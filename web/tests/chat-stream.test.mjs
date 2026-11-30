@@ -39,7 +39,7 @@ test('a malformed event becomes an error event instead of disappearing', () => {
 test('events fold into one assistant turn with its debug information', () => {
   const stream = [
     { event: 'meta', data: { request_id: 'r1' } },
-    { event: 'router', data: { in_scope: true, p_in_scope: 0.95, choice: 'transit', source: 'clef', latency_ms: 900, error: null } },
+    { event: 'router', data: { in_scope: true, p_in_scope: 0.95, choice: 'transit', source: 'decision', latency_ms: 900, error: null } },
     { event: 'provider', data: { name: 'siliconflow', model: 'm', skipped: [['experiential-free', 'HTTP 429']] } },
     { event: 'delta', data: { text: 'I can' } },
     { event: 'delta', data: { text: "'t yet." } },

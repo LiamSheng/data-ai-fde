@@ -4,12 +4,12 @@ import pytest
 
 from agent_service.config import DEFAULT_ROUTER_MODEL, ConfigError, Settings
 
-REQUIRED = {"EXPLABS_API_KEY": "x", "SILICONFLOW_API_KEY": "y"}
+REQUIRED = {"GEMINI_API_KEY": "x", "SILICONFLOW_API_KEY": "y"}
 
 
 @pytest.fixture
 def env(monkeypatch):
-    for name in (*REQUIRED, "SCOPE_THRESHOLD", "LLM_FREE_MODEL"):
+    for name in (*REQUIRED, "EXPLABS_API_KEY", "SCOPE_THRESHOLD", "LLM_FREE_MODEL"):
         monkeypatch.delenv(name, raising=False)
     for name, value in REQUIRED.items():
         monkeypatch.setenv(name, value)
@@ -18,9 +18,16 @@ def env(monkeypatch):
 
 def test_defaults_when_only_the_keys_are_set(env):
     settings = Settings.from_env()
-    assert settings.router_model == DEFAULT_ROUTER_MODEL == "clef-flash"
+    assert settings.router_model == DEFAULT_ROUTER_MODEL == "gemini-decision-1"
     assert settings.scope_threshold == 0.5
     assert settings.llm_free_model == ""  # free LLM tier off unless configured
+    assert settings.explabs_api_key == ""  # and then Experiential is not needed
+
+
+def test_the_free_llm_tier_needs_the_experiential_key(env):
+    env.setenv("LLM_FREE_MODEL", "some-free-model")
+    with pytest.raises(ConfigError, match="EXPLABS_API_KEY"):
+        Settings.from_env()
 
 
 @pytest.mark.parametrize("missing", list(REQUIRED))

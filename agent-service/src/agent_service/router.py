@@ -1,33 +1,45 @@
-"""Scope router: one Clef decision per message (docs/agent/adr/0001).
+"""Scope router: one decision-model call per message (docs/agent/adr/0001).
+
+[2026-11-29] The model is Gemini Decision 1 through Google's Decisions API
+(POST /v1beta/decisions), after Clef on Experiential stopped being available.
+Decision models share the question format (typed questions; a choice question's
+criteria map each option to a description), so the question file did not change.
+The message goes in as JSON text {"message": ...}: the instructions refer to
+`message`, and a field value keeps the user's text visibly data, not instructions.
 
 The question (instructions, choice criteria, which options count as in scope)
 lives in scope_question.json, shared with evals/run_scope_eval.py, so the
 service runs exactly what was measured (M2).
 
 Failure policy [2026-11-29]: the router fails *closed*. A message reaches the
-LLM only with a Clef decision that it is in scope; when Clef errors, times out,
+LLM only with a decision that it is in scope; when the model errors, times out,
 rate-limits or answers outside its contract, classify() raises RouterUnavailable
 and the request ends with an error. The gate is only a gate if it holds when its
 dependency is down (M1: a failure is never passed off as "in scope").
 
-Accepted cost: the assistant is down whenever Clef is (free pool, no SLA, shared
-10 requests a minute), and a router timeout becomes a user-visible error. If
+Accepted cost: the assistant is down whenever the Decisions API is (free tier,
+no SLA), and a router timeout becomes a user-visible error. If
 availability starts to matter more, add a second classifier, not a pass-through.
 
 Retry: one, only for a 5xx or a failed connection, where a second try is cheap
 and likely to differ. Not for a timeout (it would double the wait), a 429 (it
-spends the shared quota faster) or a contract break (the answer is wrong, not late).
+spends the quota faster), a 400 (Google also uses it for quota rules) or a
+contract break (the answer is wrong, not late).
+
+A safety block (400, code "safety") is a decision, not an outage: the message
+was judged harmful, so it gets the out-of-scope reply instead of "try again".
 """
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from importlib.resources import files
 
 import httpx
 
-from agent_service.config import EXPERIENTIAL_BASE_URL, Settings
+from agent_service.config import GEMINI_BASE_URL, Settings
 
 log = logging.getLogger("agent_service.router")
 
@@ -37,11 +49,11 @@ MAX_MESSAGE_CHARS = 2000
 
 
 class RouterContractError(ValueError):
-    """Clef answered, but not in the shape the question asked for."""
+    """The model answered, but not in the shape the question asked for."""
 
 
 class RouterUnavailable(Exception):
-    """No Clef decision for this message; the message must not reach the LLM."""
+    """No model decision for this message; the message must not reach the LLM."""
 
     def __init__(self, reason: str, latency_s: float):
         super().__init__(reason)
@@ -76,6 +88,15 @@ class RouterDecision:
     probabilities: dict[str, float] = field(default_factory=dict)
 
 
+def request_body(question: ScopeQuestion, model: str, message: str) -> dict:
+    """The Decisions API request; the eval builds its requests here too (M2)."""
+    return {
+        **question.body,
+        "model": model,
+        "input": json.dumps({"message": message[:MAX_MESSAGE_CHARS]}, ensure_ascii=False),
+    }
+
+
 class ScopeRouter:
     def __init__(
         self,
@@ -88,13 +109,9 @@ class ScopeRouter:
         self._question = question or ScopeQuestion.load()
 
     async def classify(self, message: str) -> RouterDecision:
-        """A Clef decision, or RouterUnavailable. Never a default decision."""
+        """A model decision, or RouterUnavailable. Never a default decision."""
         started = time.monotonic()
-        body = {
-            **self._question.body,
-            "model": self._settings.router_model,
-            "state": {"message": message[:MAX_MESSAGE_CHARS]},
-        }
+        body = request_body(self._question, self._settings.router_model, message)
         try:
             try:
                 intent = await self._ask(body)
@@ -108,8 +125,19 @@ class ScopeRouter:
                 raise RouterContractError("answer options differ from the question's")
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
             reason = _describe(error)
+            if reason == "HTTP 400 safety":
+                log.warning("scope router: message blocked by the model's safety filter")
+                return RouterDecision(
+                    in_scope=False,
+                    latency_s=time.monotonic() - started,
+                    p_in_scope=0.0,
+                    choice="safety_blocked",
+                )
             # A contract break or a 401/403 is ours to fix, not a blip: log it louder.
-            broken = isinstance(error, RouterContractError) or reason in ("HTTP 401", "HTTP 403")
+            broken = isinstance(error, RouterContractError) or (
+                isinstance(error, httpx.HTTPStatusError)
+                and error.response.status_code in (401, 403)
+            )
             log.log(logging.ERROR if broken else logging.WARNING, "scope router failed: %s", reason)
             raise RouterUnavailable(reason, time.monotonic() - started) from error
         p = sum(probabilities[o] for o in self._question.in_scope)
@@ -124,9 +152,9 @@ class ScopeRouter:
 
     async def _ask(self, body: dict) -> dict:
         response = await self._client.post(
-            f"{EXPERIENTIAL_BASE_URL}/systemone",
+            f"{GEMINI_BASE_URL}/decisions",
             json=body,
-            headers={"Authorization": f"Bearer {self._settings.explabs_api_key}"},
+            headers={"x-goog-api-key": self._settings.gemini_api_key},
             timeout=self._settings.router_timeout_s,
         )
         response.raise_for_status()
@@ -139,8 +167,32 @@ def _retryable(error: httpx.HTTPError) -> bool:
     return isinstance(error, httpx.ConnectError)
 
 
+_CODE = re.compile(r"[A-Za-z_]{1,40}")
+
+
 def _describe(error: Exception) -> str:
-    """Short and safe to show in a debug panel: no response bodies, no headers."""
+    """Short and safe to show in a debug panel: the status and the API's error code
+    (e.g. "HTTP 429 RESOURCE_EXHAUSTED"), never the message, the body or headers.
+
+    The code is kept because it is what tells a quota, a revoked model and a
+    safety block apart; only a short identifier passes, so no user text can leak.
+    """
     if isinstance(error, httpx.HTTPStatusError):
-        return f"HTTP {error.response.status_code}"
+        code = _api_code(error.response)
+        status = error.response.status_code
+        return f"HTTP {status} {code}" if code else f"HTTP {status}"
     return type(error).__name__
+
+
+def _api_code(response: httpx.Response) -> str | None:
+    try:
+        detail = response.json().get("error", {})
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(detail, dict):
+        return None
+    for key in ("code", "status"):
+        value = detail.get(key)
+        if isinstance(value, str) and _CODE.fullmatch(value):
+            return value
+    return None
