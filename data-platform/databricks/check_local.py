@@ -122,6 +122,10 @@ if slice_tasks.get("bronze_ingestion", {}).get("run_job_task", {}).get(
     "depends_on"
 ) != [{"task_key": "bronze_ingestion"}]:
     raise SystemExit("The slice must run Bronze ingestion before dbt")
+if slice_tasks.get("agent_snapshot", {}).get("depends_on") != [
+    {"task_key": "dbt_build"}
+]:
+    raise SystemExit("The agent snapshot must be exported after dbt build")
 for job in jobs.values():
     for task in job["tasks"]:
         if (
@@ -130,8 +134,12 @@ for job in jobs.values():
         ):
             raise SystemExit("Retry policy differs from bounded manual acceptance")
 notebooks = {
-    ("transit_bronze_autoloader", "landing_autoloader"): "landing_autoloader.py",
-    ("transit_bronze_autoloader", "health_check"): "health_check.py",
+    (
+        "transit_bronze_autoloader",
+        "landing_autoloader",
+    ): "ingestion/landing_autoloader.py",
+    ("transit_bronze_autoloader", "health_check"): "ingestion/health_check.py",
+    ("transit_slice", "agent_snapshot"): "agent_snapshot/export_snapshot.py",
 }
 for (job_key, task_key), notebook in notebooks.items():
     ingestion = next(
@@ -140,7 +148,7 @@ for (job_key, task_key), notebook in notebooks.items():
     widgets = set(
         re.findall(
             r'dbutils\.widgets\.text\(\s*"(\w+)"',
-            (ROOT / "databricks/ingestion" / notebook).read_text(),
+            (ROOT / "databricks" / notebook).read_text(),
         )
     )
     parameters = ingestion["notebook_task"]["base_parameters"]
@@ -220,6 +228,7 @@ def unittest_count(directory):
 bronze_count = unittest_count("databricks/ingestion/tests")
 genie_count = unittest_count("databricks/genie/tests")
 warehouse_count = unittest_count("databricks/dbt/dev/tests")
+agent_snapshot_count = unittest_count("databricks/agent_snapshot/tests")
 print(
     json.dumps(
         {
@@ -235,6 +244,7 @@ print(
             "bronze_local_checks": bronze_count,
             "genie_space_checks": genie_count,
             "offline_warehouse_checks": warehouse_count,
+            "agent_snapshot_checks": agent_snapshot_count,
             "bundle_schema": "installed CLI schema with ASCII substitution identifiers",
             "cloud_execution": "NOT_RUN",
         },
