@@ -1,17 +1,24 @@
-"""Run the Clef scope router over scope_cases.yaml and report [2026-11-27].
+"""Run the scope router's question over scope_cases.yaml and report [2026-11-29].
 
     cd agent-service && uv run python evals/run_scope_eval.py [--limit N]
 
-Calls POST /v1/systemone with `clef:free` (0.0 cost; undocumented, so it may
-disappear like the clef-flash promotion did on 2026-11-09). Paced under the free
-pool's 10 RPM. Every answer is written to results/<UTC time>.jsonl (git-ignored)
-so thresholds can be re-chosen offline without calling the API again.
+Calls Google's Decisions API (POST /v1beta/decisions, GEMINI_API_KEY) with the
+service's model (ROUTER_MODEL, else DEFAULT_ROUTER_MODEL) and a request built by
+router.request_body, so the eval sends exactly what the service sends (M2). The
+HTTP call itself is the eval's own: it waits longer and retries 429s, because a
+run should finish, while the service fails fast.
+
+Each row records the model and the input tokens; the report estimates the cost
+at $0.10 per 1M input tokens (no output tokens). Paced at 100 requests a minute,
+half the free tier's 200. Every answer is written to results/<UTC time>.jsonl
+(git-ignored) as it arrives, so thresholds can be re-chosen offline.
 """
 
 import argparse
 import json
 import os
 import statistics
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -21,20 +28,27 @@ from pathlib import Path
 import yaml
 
 HERE = Path(__file__).parent
-URL = "https://api.experientiallabs.ai/v1/systemone"
-MODEL = "clef:free"
-SECONDS_PER_CALL = 60 / 9  # stay under 10 RPM, with margin for retries
+# Import the service's settings without relying on the editable install, whose
+# .pth macOS hides under ~/Documents (README).
+sys.path.insert(0, str(HERE.parent / "src"))
+from agent_service.config import DEFAULT_ROUTER_MODEL, GEMINI_BASE_URL  # noqa: E402
+from agent_service.router import ScopeQuestion, request_body  # noqa: E402
+
+URL = f"{GEMINI_BASE_URL}/decisions"
+MODEL = os.environ.get("ROUTER_MODEL", DEFAULT_ROUTER_MODEL)
+SECONDS_PER_CALL = 60 / 100
+USD_PER_INPUT_TOKEN = 0.10 / 1_000_000
 
 
-def decide(request, message):
-    body = {**request, "model": MODEL, "state": {"message": message}}
+def decide(question, message):
+    body = request_body(question, MODEL, message)
     for attempt in range(4):
         started = time.monotonic()
         call = urllib.request.Request(
             URL,
             data=json.dumps(body).encode(),
             headers={
-                "Authorization": f"Bearer {os.environ['EXPLABS_API_KEY']}",
+                "x-goog-api-key": os.environ["GEMINI_API_KEY"],
                 "Content-Type": "application/json",
             },
         )
@@ -44,8 +58,8 @@ def decide(request, message):
             return answer, time.monotonic() - started
         except urllib.error.HTTPError as error:
             text = error.read().decode()
-            # Retry only the rate limit; any other error (403 promo ended, 400 schema)
-            # is a configuration problem and must stop the run, not be skipped.
+            # Retry only the rate limit; any other error (400 schema or quota rule, 403 key)
+            # must stop the run, not be skipped.
             if error.code != 429 or "insufficient" in text:
                 raise SystemExit(f"HTTP {error.code}: {text[:500]}") from None
             time.sleep(15 * (attempt + 1))
@@ -57,43 +71,47 @@ def main():
     parser.add_argument("--limit", type=int, help="first N cases only (smoke test)")
     args = parser.parse_args()
 
-    request = json.loads((HERE.parent / "src/agent_service/scope_question.json").read_text())
-    in_scope = request["_in_scope"]
-    request = {k: v for k, v in request.items() if not k.startswith("_")}
+    question = ScopeQuestion.load()
     cases = yaml.safe_load((HERE / "scope_cases.yaml").read_text())["cases"][: args.limit]
     out_dir = HERE / "results"
     out_dir.mkdir(exist_ok=True)
     out = out_dir / (datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + ".jsonl")
 
     rows = []
-    with out.open("w") as sink:
+    sink = None  # opened on the first answer, so a failed run leaves no empty file
+    try:
         for n, case in enumerate(cases, 1):
             tick = time.monotonic()
-            answer, latency = decide(request, case["text"])
+            answer, latency = decide(question, case["text"])
             intent = answer["answers"]["intent"]
             row = {
                 **case,
+                "model": MODEL,
                 "choice": intent["choice"],
                 "confidence": intent["confidence"],
-                "p_in_scope": sum(intent["probabilities"][o] for o in in_scope),
+                "p_in_scope": sum(intent["probabilities"][o] for o in question.in_scope),
                 "probabilities": intent["probabilities"],
                 "latency_s": round(latency, 3),
-                "input_tokens": answer["usage"]["input_tokens"],
-                "cost": answer["usage"].get("cost"),
+                "input_tokens": answer.get("usage", {}).get("total_input_tokens"),
             }
             rows.append(row)
+            sink = sink or out.open("w")
             sink.write(json.dumps(row, ensure_ascii=False) + "\n")
             print(
                 f"{n:>3}/{len(cases)} {row['p_in_scope']:.2f}"
                 f" {row['choice']:<20} {case['text'][:50]}"
             )
             time.sleep(max(0, SECONDS_PER_CALL - (time.monotonic() - tick)))
+    finally:
+        if sink:
+            sink.close()
 
     report(rows, out)
 
 
 def report(rows, out):
     print(f"\nResults: {out}")
+    print(f"Model: {MODEL}")
     matched = sum(r["choice"] == r["option"] for r in rows)
     print(f"Option accuracy: {matched}/{len(rows)}")
     print("\nScope accuracy by threshold (in_scope when p_in_scope >= t):")
@@ -114,11 +132,12 @@ def report(rows, out):
             )
     latencies = sorted(r["latency_s"] for r in rows)
     p95 = latencies[int(0.95 * (len(latencies) - 1))]
-    tokens = sum(r["input_tokens"] for r in rows)
-    cost = sum(r["cost"] or 0 for r in rows)
+    counted = [r["input_tokens"] for r in rows if r["input_tokens"] is not None]
+    tokens = sum(counted)
     print(
         f"\nLatency p50 {statistics.median(latencies):.2f}s  p95 {p95:.2f}s;"
-        f" input tokens {tokens}; cost {cost}"
+        f" input tokens {tokens} ({len(counted)}/{len(rows)} rows reported usage);"
+        f" estimated cost ${tokens * USD_PER_INPUT_TOKEN:.5f} (free tier: $0)"
     )
 
 

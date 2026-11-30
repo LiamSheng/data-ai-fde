@@ -34,10 +34,10 @@ export function parseEvents(buffer: string): { events: StreamEvent[]; rest: stri
   return { events, rest };
 }
 
-/** source 'unavailable': Clef gave no decision, so the LLM was not called (in_scope is null). */
+/** source 'unavailable': the decision model gave no decision, so the LLM was not called (in_scope is null). */
 export interface RouterInfo {
   in_scope: boolean | null; p_in_scope: number | null; choice: string | null;
-  source: 'clef' | 'unavailable'; latency_ms: number; error: string | null;
+  source: 'decision' | 'unavailable'; latency_ms: number; error: string | null;
 }
 export interface ProviderInfo { name: string; model: string; skipped: [string, string][] }
 export interface UsageInfo { input_tokens: number; output_tokens: number }

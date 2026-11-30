@@ -1,14 +1,10 @@
 {
-  "_comment": "The scope router's question, used by both the service (router.py) and the evaluation (evals/run_scope_eval.py), so what is measured is what runs. Editing it invalidates the baseline in docs/agent/adr/0001: re-run the evaluation. model and state.message are set per call.",
+  "_comment": "The scope router's question, used by both the service (router.py) and the evaluation (evals/run_scope_eval.py), so what is measured is what runs. Editing it invalidates the baseline in docs/agent/adr/0001: re-run the evaluation. The model and the input ({\"message\": ...} as JSON text) are set per call.",
   "_in_scope": [
     "transit",
     "weather_transit",
     "smalltalk"
   ],
-  "model": "clef-flash",
-  "state": {
-    "message": "<the user's message, verbatim>"
-  },
   "questions": {
     "intent": {
       "type": "choice",

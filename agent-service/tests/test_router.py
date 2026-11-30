@@ -1,4 +1,4 @@
-"""Scope router against a mocked Clef endpoint (no network)."""
+"""Scope router against a mocked Decisions API endpoint (no network)."""
 
 import json
 
@@ -15,8 +15,8 @@ from agent_service.router import (
 
 QUESTION = ScopeQuestion.load()
 SETTINGS = Settings(
-    explabs_api_key="test",
-    router_model="clef:free",
+    gemini_api_key="test-key",
+    router_model="gemini-decision-1",
     router_timeout_s=5,
     scope_threshold=0.5,
     siliconflow_api_key="test",
@@ -99,7 +99,7 @@ async def test_a_server_error_is_retried_once_then_fails_closed():
     assert raised.value.reason == "HTTP 500" and len(calls) == 2
 
 
-async def test_a_server_error_then_an_answer_is_a_clef_decision():
+async def test_a_server_error_then_an_answer_is_a_decision():
     handler, calls = sequence(502, answer(transit=0.9, unrelated=0.1))
     decision = await router(handler).classify("x")
     assert decision.in_scope and len(calls) == 2
@@ -120,10 +120,29 @@ async def test_an_answer_outside_the_contract_fails_closed():
 
 
 async def test_the_request_carries_the_shared_question_and_a_cut_message():
-    seen = []
-    await router(responding(payload=answer(transit=1.0), seen=seen)).classify("a" * 5000)
-    (body,) = seen
-    assert body["model"] == "clef:free"
-    assert len(body["state"]["message"]) == MAX_MESSAGE_CHARS
+    seen, headers = [], []
+
+    def handler(request):
+        headers.append(request.headers)
+        return responding(payload=answer(transit=1.0), seen=seen)(request)
+
+    await router(handler).classify("a" * 5000)
+    (body,), (sent,) = seen, headers
+    assert sent["x-goog-api-key"] == "test-key" and "authorization" not in sent
+    assert set(body) == {"model", "input", "questions"}
+    assert body["model"] == "gemini-decision-1"
+    assert json.loads(body["input"]) == {"message": "a" * MAX_MESSAGE_CHARS}
     assert set(body["questions"]["intent"]["criteria"]) == QUESTION.options
-    assert not any(key.startswith("_") for key in body)
+
+
+async def test_the_api_error_code_is_kept_and_nothing_else_of_the_body():
+    payload = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "user text"}}
+    with pytest.raises(RouterUnavailable) as raised:
+        await router(responding(status=429, payload=payload)).classify("x")
+    assert raised.value.reason == "HTTP 429 RESOURCE_EXHAUSTED"
+
+
+async def test_a_safety_block_is_an_out_of_scope_decision_not_an_outage():
+    payload = {"error": {"code": "safety", "message": "Request blocked due to safety violations"}}
+    decision = await router(responding(status=400, payload=payload)).classify("x")
+    assert not decision.in_scope and decision.choice == "safety_blocked"
