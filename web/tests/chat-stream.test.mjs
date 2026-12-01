@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseEvents, applyEvent, emptyTurn, recentHistory, statusLine } from '../src/lib/chat-stream.ts';
+import { parseEvents, applyEvent, emptyTurn, recentHistory, segments, statusLine } from '../src/lib/chat-stream.ts';
 
 const sse = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
@@ -87,4 +87,18 @@ test('tool events track each call, and the status line follows them until text a
   assert.equal(statusLine(turn), 'Thinking…');
   turn = applyEvent(turn, { event: 'delta', data: { text: 'Take the 99.' } });
   assert.equal(statusLine(turn), null);
+});
+
+test('evidence markers become spans, also mid-stream, and stray Markdown is stripped', () => {
+  assert.deepEqual(segments('Take the 99. ⟦Per Transit data, usually 0.5 min late⟧ Enjoy.'), [
+    { text: 'Take the 99. ', evidence: false },
+    { text: 'Per Transit data, usually 0.5 min late', evidence: true },
+    { text: ' Enjoy.', evidence: false },
+  ]);
+  // Half-streamed: the close marker has not arrived yet.
+  assert.deepEqual(segments('A ⟦根据 Transit'), [
+    { text: 'A ', evidence: false },
+    { text: '根据 Transit', evidence: true },
+  ]);
+  assert.deepEqual(segments('## Routes\n**1.** take `99`⟧'), [{ text: 'Routes\n1. take 99', evidence: false }]);
 });

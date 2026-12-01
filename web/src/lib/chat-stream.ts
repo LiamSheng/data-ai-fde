@@ -93,6 +93,44 @@ export function applyEvent(turn: AssistantTurn, { event, data }: StreamEvent): A
   }
 }
 
+/**
+ * Evidence markers [2026-11-30]: the system prompt asks the model to wrap what it takes from the delay
+ * snapshot in ⟦ ⟧ (agent-service prompts.py, EVIDENCE_OPEN/CLOSE). They are rare in ordinary text.
+ */
+export const EVIDENCE_OPEN = '\u27e6';
+export const EVIDENCE_CLOSE = '\u27e7';
+
+export interface Segment { text: string; evidence: boolean }
+
+/**
+ * The answer as plain and evidence segments, markers removed. Works on a half-streamed answer: an open
+ * marker without its close marks the rest as evidence until the close arrives; a stray close is dropped.
+ * The chat shows plain text, so Markdown the model emits despite the prompt is stripped rather than
+ * printed (M5: the prompt only asks): bold and italic asterisks or underscores, heading hashes,
+ * backticks.
+ */
+export function segments(text: string): Segment[] {
+  const clean = text
+    .replace(/\*\*|__/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/`/g, '');
+  const out: Segment[] = [];
+  let evidence = false;
+  let current = '';
+  const push = () => {
+    if (current) out.push({ text: current, evidence });
+    current = '';
+  };
+  for (const char of clean) {
+    if (char === EVIDENCE_OPEN && !evidence) { push(); evidence = true; }
+    else if (char === EVIDENCE_CLOSE) { if (evidence) { push(); evidence = false; } }
+    else if (char === EVIDENCE_OPEN) { /* nested open: ignore */ }
+    else current += char;
+  }
+  push();
+  return out;
+}
+
 export interface HistoryTurn { role: 'user' | 'assistant'; content: string }
 
 /** The newest `max` messages; the server cuts to the same number (MAX_HISTORY_MESSAGES). */

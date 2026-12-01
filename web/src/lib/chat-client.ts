@@ -5,7 +5,7 @@
  * Text from the server is set with textContent, never innerHTML: it is model output.
  */
 import {
-  applyEvent, emptyTurn, parseEvents, recentHistory, statusLine,
+  applyEvent, emptyTurn, parseEvents, recentHistory, segments, statusLine,
   type AssistantTurn, type HistoryTurn,
 } from './chat-stream';
 
@@ -34,7 +34,15 @@ export function startChat(doc: Document, url = CHAT_URL): void {
   }
 
   function render(el: HTMLElement, turn: AssistantTurn, note: string | null) {
-    el.textContent = turn.text;
+    // Built from text nodes and spans, never innerHTML: the answer is model output.
+    el.replaceChildren(...segments(turn.text).map(({ text, evidence }) => {
+      if (!evidence) return doc.createTextNode(text);
+      const span = doc.createElement('em');
+      span.className = 'chat-evidence';
+      span.title = 'From Transit\'s processed delay history';
+      span.textContent = text;
+      return span;
+    }));
     // Plain for now; the animated thinking indicator comes later (docs/planning, 2026-11-30).
     const status = note ? null : statusLine(turn);
     if (status) {

@@ -281,6 +281,10 @@ select:focus-visible {
   place-items: stretch;
   gap: var(--space-sm);
   padding: var(--space-md);
+  /* [2026-11-30] The panel spans the map row and the auto-sized details row; without containment a
+     long conversation grew that row and the page with it. Sized by its grid area alone, the log
+     scrolls instead. */
+  contain: size;
 }
 .chat-log {
   flex: 1;
@@ -303,6 +307,12 @@ select:focus-visible {
 .chat-message--user { align-self: flex-end; background: var(--color-accent); color: var(--color-accent-ink); }
 .chat-message--assistant { align-self: flex-start; background: var(--color-paper); color: var(--color-ink); border: var(--rule-hair) solid var(--color-rule); }
 .chat-message__status { color: var(--color-muted); }
+/* Statements drawn from the delay snapshot (the model marks them; chat-stream.ts segments). */
+.chat-evidence {
+  font-style: italic;
+  text-decoration: underline dotted var(--color-muted);
+  text-underline-offset: 0.2em;
+}
 .chat-message__error { color: var(--color-error); }
 .chat-form { display: flex; gap: var(--space-xs); align-items: flex-end; }
 .chat-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -740,6 +750,8 @@ select:focus-visible {
   .map-panel, .detail-panel, .chat-panel, .status-figures, .status-side { grid-column: 1; grid-row: auto; }
   .map-panel { height: clamp(20rem, 60svh, 32rem); }
   .chat-panel { min-height: 12rem; }
+  /* Stacked, there is no grid area to size it: a fixed height keeps the log scrolling. */
+  .chat-panel--live { height: clamp(22rem, 70svh, 36rem); }
 }
 
 @media (max-width: 30rem) {
