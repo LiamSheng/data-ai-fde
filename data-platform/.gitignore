@@ -29,6 +29,8 @@ htmlcov/
 *.tfstate
 *.tfstate.*
 *.tfplan
+# Saved plans can hold sensitive values; *.plan as well as *.tfplan, since both names get used.
+*.plan
 *.tfvars
 *.tfvars.json
 crash.log
