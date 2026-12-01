@@ -8,6 +8,7 @@ import {
   applyEvent, emptyTurn, parseEvents, recentHistory, segments, statusLine,
   type AssistantTurn, type HistoryTurn,
 } from './chat-stream';
+import { ROUTES_EVENT } from './route-overlay';
 
 export const CHAT_URL = '/api/chat';
 
@@ -97,6 +98,8 @@ export function startChat(doc: Document, url = CHAT_URL): void {
         buffer = parsed.rest;
         for (const event of parsed.events) {
           turn = applyEvent(turn, event);
+          // Route geometry is for the map panel, which listens on the document (route-overlay.ts).
+          if (event.event === 'map') doc.dispatchEvent(new CustomEvent(ROUTES_EVENT, { detail: event.data }));
           if (event.event === 'delta' && firstTextAt === null) firstTextAt = performance.now();
         }
         render(answer, turn, null);

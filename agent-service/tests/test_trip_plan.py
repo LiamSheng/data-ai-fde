@@ -12,7 +12,13 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from agent_service.delay_snapshot import DelaySnapshot, SnapshotError
-from agent_service.trip_plan import VANCOUVER, build_result, line_key, transfer_risk
+from agent_service.trip_plan import (
+    VANCOUVER,
+    build_result,
+    line_key,
+    map_display,
+    transfer_risk,
+)
 
 
 def row(route, hour, sufficient=True, median=120, p90=360, day_type="weekday"):
@@ -197,3 +203,24 @@ def test_the_producer_s_contract_example_loads():
     )
     snapshot = DelaySnapshot.load(example)
     assert snapshot.route("099") == "99" and snapshot.data_as_of == "2026-11-25"
+
+
+def test_routes_are_numbered_and_their_geometry_stays_out_of_the_model_s_copy():
+    shaped = dict(B99, polyline={"encodedPolyline": "_p~iF~ps|U_ulLnnqC"})
+    walk_shaped = dict(walk(120), polyline={"encodedPolyline": "abc"})
+    result = build_result(google([EXPO], [walk_shaped, shaped], [EXPO]), snapshot())
+    assert [r.number for r in result.routes] == [1, 2, 3]
+    dumped = result.model_dump(exclude_none=True)
+    assert "shape" not in json.dumps(dumped) and "_p~iF" not in json.dumps(dumped)
+    display = map_display(result)
+    assert display == {
+        "routes": [
+            {
+                "number": 2,
+                "steps": [
+                    {"mode": "WALK", "line": None, "polyline": "abc"},
+                    {"mode": "TRANSIT", "line": "099", "polyline": "_p~iF~ps|U_ulLnnqC"},
+                ],
+            }
+        ]
+    }

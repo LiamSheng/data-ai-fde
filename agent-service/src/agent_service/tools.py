@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from agent_service.delay_snapshot import DelaySnapshot
 from agent_service.routes_client import RoutesClient, RoutesError
-from agent_service.trip_plan import VANCOUVER, build_result
+from agent_service.trip_plan import VANCOUVER, build_result, map_display
 
 log = logging.getLogger("agent_service.tools")
 
@@ -40,6 +40,8 @@ class ToolOutcome:
     status: str  # ok | invalid_arguments | budget_exhausted | error | unknown_tool
     content: str  # JSON text for the model
     ms: int = 0
+    # For the page, never the model: plan_trip's route geometry for the map.
+    display: dict | None = None
 
 
 class PlanTripArgs(BaseModel):
@@ -184,7 +186,7 @@ class ToolSession:
         result = build_result(google, self.tools.snapshot)
         payload = result.model_dump(exclude_none=True)
         payload["depart_at_local"] = depart.strftime("%Y-%m-%dT%H:%M")
-        return ToolOutcome(result.status, _json(payload))
+        return ToolOutcome(result.status, _json(payload), display=map_display(result))
 
 
 def _short(error: Exception) -> str:

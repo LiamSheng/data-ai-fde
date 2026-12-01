@@ -1,7 +1,8 @@
 /**
  * The chat's pure logic: reading agent-service's server-sent events and folding them into one
  * assistant turn. No DOM and no network here (chat-client.ts wires those), so it is tested on its own.
- * Event contract: agent-service/src/agent_service/app.py (meta, router, provider, tool, delta, usage, error, done).
+ * Event contract: agent-service/src/agent_service/app.py (meta, router, provider, tool, map, delta, usage, error,
+ * done). `map` is not folded into the turn: chat-client.ts hands it to the map panel as it arrives.
  */
 
 export interface StreamEvent { event: string; data: Record<string, unknown> }

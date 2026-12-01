@@ -88,6 +88,11 @@ Gold's delay history (design: `docs/agent/plan-trip-contract.md`, outside Git).
   keeps Google's short status code, never the body.
 - The stream gains `tool` events (`start`, then `end` with status and time); the
   chat panel shows "Finding routes…" while one runs.
+- After a `plan_trip` with routes, a `map` event carries each route's number and
+  step polylines to the page, which draws them on the map panel. The geometry is
+  excluded from the model's copy of the result (it costs tokens and adds nothing
+  the model can use); the number is assigned in code, so the answer and the map
+  agree.
 - Every number comes from `route_delay_summary` itself, exported per route, day
   type and hour (`delay_snapshot.py`); the service re-implements no measurement
   rule, route matching or calendar. Each leg's delay has a status (`ok`,

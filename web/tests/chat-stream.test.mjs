@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseEvents, applyEvent, emptyTurn, recentHistory, segments, statusLine } from '../src/lib/chat-stream.ts';
+import { decodePolyline, labelPoint } from '../src/lib/route-overlay.ts';
 
 const sse = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
@@ -101,4 +102,19 @@ test('evidence markers become spans, also mid-stream, and stray Markdown is stri
     { text: '根据 Transit', evidence: true },
   ]);
   assert.deepEqual(segments('## Routes\n**1.** take `99`⟧'), [{ text: 'Routes\n1. take 99', evidence: false }]);
+});
+
+test('encoded polylines decode to coordinates, and a cut string stops at the last whole point', () => {
+  // The worked example in Google's polyline format documentation.
+  assert.deepEqual(decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@'), [
+    { lat: 38.5, lng: -120.2 }, { lat: 40.7, lng: -120.95 }, { lat: 43.252, lng: -126.453 },
+  ]);
+  assert.deepEqual(decodePolyline('_p~iF~ps|U_ulL'), [{ lat: 38.5, lng: -120.2 }]);
+  assert.deepEqual(decodePolyline(''), []);
+});
+
+test('route labels sit at staggered points so overlapping routes do not stack them', () => {
+  const path = Array.from({ length: 11 }, (_, i) => ({ lat: i, lng: 0 }));
+  assert.deepEqual([1, 2, 3].map((n) => labelPoint(path, n).lat), [3, 5, 7]);
+  assert.equal(labelPoint([], 1), null);
 });

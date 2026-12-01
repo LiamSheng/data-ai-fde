@@ -23,6 +23,8 @@ FIELD_MASK = ",".join(
         "routes.legs.steps.travelMode",
         "routes.legs.steps.staticDuration",
         "routes.legs.steps.transitDetails",
+        # [2026-11-30] Geometry for the map beside the chat; it never reaches the model.
+        "routes.legs.steps.polyline.encodedPolyline",
     ]
 )
 TIMEOUT_S = 10.0

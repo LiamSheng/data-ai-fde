@@ -22,7 +22,7 @@ from importlib.resources import files
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agent_service.delay_snapshot import DelaySnapshot
 
@@ -77,12 +77,17 @@ class TransferRisk(BaseModel):
 
 
 class Route(BaseModel):
+    # 1-based, assigned by code: the answer and the map use the same number (M2).
+    number: int = 0
     duration_min: int | None
     departure_local: str
     arrival_local: str
     transfers: int
     legs: list[Leg]
     transfer_risks: list[TransferRisk]
+    # Each step's encoded polyline, for the map only: excluded from the model's copy,
+    # where it would cost tokens and context and add nothing it can use (M4).
+    shape: list[dict] = Field(default_factory=list, exclude=True)
 
 
 class TripResult(BaseModel):
@@ -226,6 +231,18 @@ def _route(google_route: dict, snapshot: DelaySnapshot) -> Route | None:
             )
         previous = (index, arrives, key, legs[-1].alight.stop)
     duration = _seconds(google_route.get("duration"))
+    shape = []
+    for step in steps:
+        encoded = step.get("polyline", {}).get("encodedPolyline")
+        if isinstance(encoded, str) and encoded:
+            details = step.get("transitDetails")
+            shape.append(
+                {
+                    "mode": "TRANSIT" if details else "WALK",
+                    "line": line_key(details.get("transitLine", {})) if details else None,
+                    "polyline": encoded,
+                }
+            )
     return Route(
         duration_min=None if duration is None else round(duration / 60),
         departure_local=legs[0].board.time_local,
@@ -233,6 +250,7 @@ def _route(google_route: dict, snapshot: DelaySnapshot) -> Route | None:
         transfers=len(legs) - 1,
         legs=legs,
         transfer_risks=risks,
+        shape=shape,
     )
 
 
@@ -252,4 +270,14 @@ def build_result(google: dict, snapshot: DelaySnapshot) -> TripResult:
         # Walking-only answers are "no transit route", not "outside the area".
         status = "out_of_area" if has_transit else "no_routes"
         return TripResult(status=status, data_as_of=snapshot.data_as_of, routes=[])
-    return TripResult(status="ok", data_as_of=snapshot.data_as_of, routes=routes[:MAX_ROUTES])
+    kept = routes[:MAX_ROUTES]
+    for number, route in enumerate(kept, 1):
+        route.number = number
+    return TripResult(status="ok", data_as_of=snapshot.data_as_of, routes=kept)
+
+
+def map_display(result: TripResult) -> dict | None:
+    """What the chat's map draws: each route's number and step polylines. None when
+    no route carries geometry."""
+    routes = [{"number": r.number, "steps": r.shape} for r in result.routes if r.shape]
+    return {"routes": routes} if routes else None

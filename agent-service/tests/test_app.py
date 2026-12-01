@@ -154,8 +154,8 @@ class OneTool:
 
     schemas = [{"type": "function", "function": {"name": "plan_trip"}}]
 
-    def __init__(self):
-        self.executed = []
+    def __init__(self, display=None):
+        self.executed, self.display = [], display
 
     def now(self):
         from datetime import datetime
@@ -170,7 +170,7 @@ class OneTool:
         class Session:
             async def execute(self, name, arguments):
                 tools.executed.append(name)
-                return ToolOutcome("ok", '{"status":"ok"}', ms=7)
+                return ToolOutcome("ok", '{"status":"ok"}', ms=7, display=tools.display)
 
         return Session()
 
@@ -209,3 +209,13 @@ async def test_out_of_scope_never_reaches_the_tools():
     tools = OneTool()
     response = await post(FakeRouter(in_scope=False), TurnsChat([]), tools, message="tell a joke")
     assert events(response)[-1][1] == {"reason": "out_of_scope"} and tools.executed == []
+
+
+async def test_route_geometry_goes_to_the_page_after_the_tool_and_never_to_the_model():
+    display = {"routes": [{"number": 1, "steps": [{"mode": "WALK", "polyline": "xyz"}]}]}
+    chat = TurnsChat([[ToolCall("c1", "plan_trip", "{}")], [TextDelta("1. Take the 99.")]])
+    response = await post(FakeRouter(), chat, OneTool(display), message="How do I get to UBC?")
+    parsed = events(response)
+    names = [name for name, _ in parsed]
+    assert names[names.index("tool") : names.index("tool") + 3] == ["tool", "tool", "map"]
+    assert parsed[names.index("map")][1] == display

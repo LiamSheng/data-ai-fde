@@ -6,6 +6,7 @@ Event order for one request:
             source "decision", or "unavailable" (then in_scope is null and error set)
   provider  {name, model, skipped}            when the LLM is called; once per model turn
   tool      {phase, id, name[, status, ms]}   phase "start" then "end", per tool call
+  map       {routes: [{number, steps}]}       after a plan_trip end with geometry; page only
   delta     {text}                            repeated
   usage     {input_tokens, output_tokens}     when the provider reports it
   error     {code}                            on failure, then done
@@ -208,6 +209,8 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
                         "ms": event.ms,
                     },
                 )
+                if event.display is not None:
+                    yield sse("map", event.display)
             elif isinstance(event, ProviderSelected):
                 summary["provider"] = event.name
                 yield sse(
