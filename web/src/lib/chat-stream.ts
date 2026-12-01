@@ -1,7 +1,8 @@
 /**
  * The chat's pure logic: reading agent-service's server-sent events and folding them into one
  * assistant turn. No DOM and no network here (chat-client.ts wires those), so it is tested on its own.
- * Event contract: agent-service/src/agent_service/app.py (meta, router, provider, delta, usage, error, done).
+ * Event contract: agent-service/src/agent_service/app.py (meta, router, provider, tool, map, delta, usage, error,
+ * done). `map` is not folded into the turn: chat-client.ts hands it to the map panel as it arrives.
  */
 
 export interface StreamEvent { event: string; data: Record<string, unknown> }
@@ -41,6 +42,8 @@ export interface RouterInfo {
 }
 export interface ProviderInfo { name: string; model: string; skipped: [string, string][] }
 export interface UsageInfo { input_tokens: number; output_tokens: number }
+/** One tool call; status and ms arrive with its "end" event. */
+export interface ToolInfo { id: string; name: string; status: string | null; ms: number | null }
 
 export interface AssistantTurn {
   text: string;
@@ -51,10 +54,29 @@ export interface AssistantTurn {
   router: RouterInfo | null;
   provider: ProviderInfo | null;
   usage: UsageInfo | null;
+  tools: ToolInfo[];
 }
 
 export function emptyTurn(): AssistantTurn {
-  return { text: '', reason: null, error: null, requestId: null, router: null, provider: null, usage: null };
+  return { text: '', reason: null, error: null, requestId: null, router: null, provider: null, usage: null, tools: [] };
+}
+
+function applyTool(tools: ToolInfo[], data: Record<string, unknown>): ToolInfo[] {
+  const id = String(data.id);
+  if (data.phase === 'start') return [...tools, { id, name: String(data.name), status: null, ms: null }];
+  return tools.map((t) => (t.id === id ? { ...t, status: String(data.status), ms: Number(data.ms) } : t));
+}
+
+const TOOL_LABELS: Record<string, string> = { plan_trip: 'Finding routes…' };
+
+/**
+ * What to show while no answer text has arrived: the running tool's label, else "Thinking…". Null once
+ * text streams or the turn ends. Labels follow the server's events, never a guess about progress.
+ */
+export function statusLine(turn: AssistantTurn): string | null {
+  if (turn.text || turn.reason !== null || turn.error) return null;
+  const running = turn.tools.findLast((t) => t.status === null);
+  return running ? (TOOL_LABELS[running.name] ?? 'Working…') : 'Thinking…';
 }
 
 /** Folds one event into the turn. Unknown events are ignored, so the server can add events first. */
@@ -63,12 +85,51 @@ export function applyEvent(turn: AssistantTurn, { event, data }: StreamEvent): A
     case 'meta': return { ...turn, requestId: String(data.request_id) };
     case 'router': return { ...turn, router: data as unknown as RouterInfo };
     case 'provider': return { ...turn, provider: data as unknown as ProviderInfo };
+    case 'tool': return { ...turn, tools: applyTool(turn.tools, data) };
     case 'delta': return { ...turn, text: turn.text + String(data.text ?? '') };
     case 'usage': return { ...turn, usage: data as unknown as UsageInfo };
     case 'error': return { ...turn, error: { code: String(data.code), message: String(data.message ?? '') } };
     case 'done': return { ...turn, reason: String(data.reason) };
     default: return turn;
   }
+}
+
+/**
+ * Evidence markers [2026-11-30]: the system prompt asks the model to wrap what it takes from the delay
+ * snapshot in ⟦ ⟧ (agent-service prompts.py, EVIDENCE_OPEN/CLOSE). They are rare in ordinary text.
+ */
+export const EVIDENCE_OPEN = '\u27e6';
+export const EVIDENCE_CLOSE = '\u27e7';
+
+export interface Segment { text: string; evidence: boolean }
+
+/**
+ * The answer as plain and evidence segments, markers removed. Works on a half-streamed answer: an open
+ * marker without its close marks the rest as evidence until the close arrives; a stray close is dropped.
+ * The chat shows plain text, so Markdown the model emits despite the prompt is stripped rather than
+ * printed (M5: the prompt only asks): bold and italic asterisks or underscores, heading hashes,
+ * backticks.
+ */
+export function segments(text: string): Segment[] {
+  const clean = text
+    .replace(/\*\*|__/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/`/g, '');
+  const out: Segment[] = [];
+  let evidence = false;
+  let current = '';
+  const push = () => {
+    if (current) out.push({ text: current, evidence });
+    current = '';
+  };
+  for (const char of clean) {
+    if (char === EVIDENCE_OPEN && !evidence) { push(); evidence = true; }
+    else if (char === EVIDENCE_CLOSE) { if (evidence) { push(); evidence = false; } }
+    else if (char === EVIDENCE_OPEN) { /* nested open: ignore */ }
+    else current += char;
+  }
+  push();
+  return out;
 }
 
 export interface HistoryTurn { role: 'user' | 'assistant'; content: string }

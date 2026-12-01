@@ -13,6 +13,11 @@ cd agent-service && uv sync && uv run pytest -q
 # Run locally. .env (git-ignored) holds 1Password secret references, never key values:
 #   GEMINI_API_KEY=op://<vault>/<item>/<field>        scope router (required)
 #   SILICONFLOW_API_KEY=op://<vault>/<item>/<field>   LLM (required)
+#   GOOGLE_MAPS_API_KEY=op://<vault>/<item>/<field>   plan_trip's Routes API (required)
+#   DELAY_SNAPSHOT_PATH=gs://transit-agent-snapshot-26/volume/delay_snapshot.json
+#   (downloaded at startup with Application Default Credentials: run
+#   `gcloud auth application-default login` once; a local path also works, the
+#   default is data/delay_snapshot.json)
 #   optional: SCOPE_THRESHOLD, ROUTER_TIMEOUT_S, ROUTER_MODEL;
 #   LLM_FREE_MODEL with EXPLABS_API_KEY for an Experiential tier ahead of SiliconFlow
 # `op run` resolves them for this process only (Touch ID); --app-dir src is needed because
@@ -68,20 +73,37 @@ the model or the question means re-running it. On the free tier (200 requests a
 minute, 10,000 a day) Google uses the inputs to improve its products; rate
 limiting in front of the service is still needed before it is public.
 
-## Trip planning (in progress)
+## Trip planning and the agent loop
 
 `plan_trip` answers "how do I get from A to B" with Google's transit routes and
 Gold's delay history (design: `docs/agent/plan-trip-contract.md`, outside Git).
-Built so far: the deterministic core (`trip_plan.py`) and the delay snapshot
-reader (`delay_snapshot.py`); the Routes client, the snapshot export and the
-tool-calling loop come next.
 
+- `agent_loop.py`: the model chooses whether and how to call tools; code decides
+  when it stops. A turn without tool calls ends the answer; after 4 turns with
+  tools, a last turn runs without them, so the loop always ends.
+- `tools.py`: arguments are validated before anything runs; bad ones go back to
+  the model as `invalid_arguments` (with the current local time when the time is
+  wrong) and do not spend the budget. `plan_trip` may reach Google 3 times per
+  message. Every outcome, failures included, returns to the model as JSON that
+  says what happened; no exception escapes into the loop.
+- `routes_client.py`: one retry, only on 5xx or a failed connection; the reason
+  keeps Google's short status code, never the body.
+- The stream gains `tool` events (`start`, then `end` with status and time); the
+  chat panel shows "Finding routes…" while one runs.
+- After a `plan_trip` with routes, a `map` event carries each route's number and
+  step polylines to the page, which draws them on the map panel. The geometry is
+  excluded from the model's copy of the result (it costs tokens and adds nothing
+  the model can use); the number is assigned in code, so the answer and the map
+  agree.
 - Every number comes from `route_delay_summary` itself, exported per route, day
-  type and hour; the route keys and day types come from the same dbt models. The
-  service re-implements no measurement rule, route matching or calendar.
-- Each leg's delay has a status (`ok`, `insufficient`, `unmatched`, `error`);
-  numbers only with `ok`, never 0 in place of "no data".
-- A missing or malformed snapshot stops startup.
+  type and hour (`delay_snapshot.py`); the service re-implements no measurement
+  rule, route matching or calendar. Each leg's delay has a status (`ok`,
+  `insufficient`, `unmatched`, `error`); numbers only with `ok`, never 0 in place
+  of "no data".
+- A missing or malformed snapshot, or a missing Maps key, stops startup. The
+  snapshot is read once at startup, from GCS where the slice job writes it; a
+  newer one reaches the service on its next start. `/healthz` reports its
+  `data_as_of` and generation time.
 
 Intentionally not protected: delays are measured at a vehicle's next stop, not at
 the transfer stop; the connecting vehicle's own lateness is ignored, so transfer

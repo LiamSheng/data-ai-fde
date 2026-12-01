@@ -40,6 +40,10 @@ class Settings:
     # and only then is EXPLABS_API_KEY optional.
     llm_free_model: str
     llm_timeout_s: float
+    # plan_trip [2026-11-30]: both required, like the router's key. Without them the
+    # assistant cannot do its main job, and a startup error says so at once (M1).
+    google_maps_api_key: str = ""
+    delay_snapshot_path: str = ""
     explabs_api_key: str = ""
 
     @classmethod
@@ -64,5 +68,7 @@ class Settings:
             llm_model=os.environ.get("LLM_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash"),
             llm_free_model=llm_free_model,
             llm_timeout_s=float(os.environ.get("LLM_TIMEOUT_S", "30")),
+            google_maps_api_key=_required("GOOGLE_MAPS_API_KEY"),
+            delay_snapshot_path=os.environ.get("DELAY_SNAPSHOT_PATH", "data/delay_snapshot.json"),
             explabs_api_key=_required("EXPLABS_API_KEY") if llm_free_model else "",
         )

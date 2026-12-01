@@ -23,12 +23,22 @@ File format (JSON, schema_version 1):
 
 A file that is missing or not in this shape stops startup (M1): the service would
 otherwise answer every trip with "no data", which reads as "on time".
+
+[2026-12-01] The source is a local path or a gs:// URI. The slice job writes the
+file to an external volume in gs://transit-agent-snapshot-26/volume/, so the
+service downloads it at startup with Application Default Credentials (your gcloud
+login locally, the service account on Cloud Run) instead of anyone copying it.
+It is read once: a newer snapshot reaches the service on its next start.
 """
 
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote
+
+import httpx
 
 SCHEMA_VERSION = 1
 DAY_TYPES = frozenset({"weekday", "saturday", "sunday"})
@@ -55,6 +65,47 @@ class DelayRow:
     median_delay_seconds: int | None
     p90_delay_seconds: int | None
     late_sample_share: float | None
+
+
+async def fetch(source: str, client: httpx.AsyncClient, token=None) -> "DelaySnapshot":
+    """The snapshot from a path or a gs://bucket/object URI. `token` returns an
+    OAuth access token; it defaults to Application Default Credentials. Any
+    failure raises SnapshotError, which stops startup."""
+    if not source.startswith("gs://"):
+        return await asyncio.to_thread(DelaySnapshot.load, source)  # file I/O off the loop (M10)
+    bucket, _, name = source.removeprefix("gs://").partition("/")
+    if not bucket or not name:
+        raise SnapshotError(f"{source!r} is not gs://bucket/object")
+    try:
+        access_token = await asyncio.to_thread(
+            token or _adc_token
+        )  # blocking I/O off the loop (M10)
+        response = await client.get(
+            f"https://storage.googleapis.com/storage/v1/b/{bucket}/o/{quote(name, safe='')}",
+            params={"alt": "media"},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        raw = response.json()
+    except httpx.HTTPStatusError as error:
+        raise SnapshotError(
+            f"cannot download {source}: HTTP {error.response.status_code}"
+        ) from None
+    except Exception as error:  # noqa: BLE001 - any cause means no snapshot, and startup stops
+        raise SnapshotError(f"cannot download {source}: {type(error).__name__}") from None
+    return DelaySnapshot.parse(raw)
+
+
+def _adc_token() -> str:
+    import google.auth
+    import google.auth.transport.requests
+
+    credentials, _ = google.auth.default(
+        scopes=["https://www.googleapis.com/auth/devstorage.read_only"]
+    )
+    credentials.refresh(google.auth.transport.requests.Request())
+    return credentials.token
 
 
 def normalise_key(key: str) -> str:

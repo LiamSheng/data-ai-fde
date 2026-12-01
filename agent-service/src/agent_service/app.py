@@ -4,7 +4,9 @@ Event order for one request:
   meta      {request_id}                      first, so a client can report it
   router    {in_scope, p_in_scope, choice, source, latency_ms, error}
             source "decision", or "unavailable" (then in_scope is null and error set)
-  provider  {name, model, skipped}            only when the LLM is called
+  provider  {name, model, skipped}            when the LLM is called; once per model turn
+  tool      {phase, id, name[, status, ms]}   phase "start" then "end", per tool call
+  map       {routes: [{number, steps}]}       after a plan_trip end with geometry; page only
   delta     {text}                            repeated
   usage     {input_tokens, output_tokens}     when the provider reports it
   error     {code}                            on failure, then done
@@ -16,6 +18,9 @@ never waits on a stream that silently stopped.
 Invariant [2026-11-29]: the LLM is called only after a model decision that the
 message is in scope. Without a decision the request ends with error code
 router_unavailable (router.py, "Failure policy").
+
+[2026-11-30] In scope, the answer comes from the agent loop (agent_loop.py): the
+model may call plan_trip; the loop and the tools enforce the limits.
 """
 
 import json
@@ -24,6 +29,7 @@ import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Literal
 
 import httpx
@@ -31,7 +37,8 @@ from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from agent_service import replies
+from agent_service import agent_loop, delay_snapshot, replies
+from agent_service.agent_loop import ToolFinished, ToolStarted
 from agent_service.config import Settings
 from agent_service.llm import (
     FallbackChat,
@@ -43,6 +50,9 @@ from agent_service.llm import (
 )
 from agent_service.prompts import system_prompt
 from agent_service.router import RouterUnavailable, ScopeRouter
+from agent_service.routes_client import RoutesClient
+from agent_service.tools import Tools
+from agent_service.trip_plan import VANCOUVER
 
 log = logging.getLogger("agent_service")
 
@@ -66,32 +76,50 @@ def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-def create_app(router=None, chat=None) -> FastAPI:
+def create_app(router=None, chat=None, tools=None) -> FastAPI:
     """Real dependencies come from the environment; tests pass fakes instead."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if router is not None and chat is not None:
-            app.state.router, app.state.chat = router, chat
+            app.state.router, app.state.chat, app.state.tools = router, chat, tools
             yield
             return
         if not logging.getLogger().handlers:
             logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
         settings = Settings.from_env()  # fails startup on a missing key (M1)
         async with httpx.AsyncClient() as client:
+            # A missing or malformed snapshot stops startup too (delay_snapshot.py).
+            snapshot = await delay_snapshot.fetch(settings.delay_snapshot_path, client)
+            log.info(
+                "delay snapshot loaded from %s: data_as_of %s, generated %s",
+                settings.delay_snapshot_path,
+                snapshot.data_as_of,
+                snapshot.generated_at_utc,
+            )
             app.state.router = ScopeRouter(settings, client)
             app.state.chat = FallbackChat.from_settings(settings)
+            app.state.tools = Tools(snapshot, RoutesClient(client, settings.google_maps_api_key))
             yield
 
     app = FastAPI(title="Transit agent-service", lifespan=lifespan)
 
     @app.get("/healthz")
     async def healthz():
-        return {"status": "ok"}
+        # How old the data behind the answers is, without reading the logs.
+        tools = getattr(app.state, "tools", None)
+        snapshot = getattr(tools, "snapshot", None)
+        if snapshot is None:
+            return {"status": "ok"}
+        return {
+            "status": "ok",
+            "data_as_of": snapshot.data_as_of,
+            "snapshot_generated_at_utc": snapshot.generated_at_utc,
+        }
 
     @app.post("/api/chat")
     async def chat_endpoint(body: ChatRequest):
-        stream = answer(app.state.router, app.state.chat, body)
+        stream = answer(app.state.router, app.state.chat, app.state.tools, body)
         return StreamingResponse(
             stream,
             media_type="text/event-stream",
@@ -101,7 +129,7 @@ def create_app(router=None, chat=None) -> FastAPI:
     return app
 
 
-async def answer(router: ScopeRouter, chat: FallbackChat, body: ChatRequest) -> AsyncIterator[str]:
+async def answer(router, chat, tools, body: ChatRequest) -> AsyncIterator[str]:
     request_id = uuid.uuid4().hex
     started = time.monotonic()
     first = next((t.content for t in body.history if t.role == "user"), body.message)
@@ -110,7 +138,7 @@ async def answer(router: ScopeRouter, chat: FallbackChat, body: ChatRequest) -> 
     reason = "error"
     try:
         yield sse("meta", {"request_id": request_id})
-        async for chunk in _answer_events(router, chat, body, lang, summary):
+        async for chunk in _answer_events(router, chat, tools, body, lang, summary):
             yield chunk
         reason = summary.get("reason", "error")
     except Exception:
@@ -126,7 +154,7 @@ async def answer(router: ScopeRouter, chat: FallbackChat, body: ChatRequest) -> 
     yield sse("done", {"reason": reason})
 
 
-async def _answer_events(router, chat, body: ChatRequest, lang: str, summary: dict):
+async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summary: dict):
     try:
         decision = await router.classify(body.message)
     except RouterUnavailable as error:
@@ -166,14 +194,37 @@ async def _answer_events(router, chat, body: ChatRequest, lang: str, summary: di
         return
 
     history = [turn.model_dump() for turn in body.history][-MAX_HISTORY_MESSAGES:]
+    session = tools.new_request() if tools is not None else None
+    schemas = tools.schemas if tools is not None else []
     messages = [
-        {"role": "system", "content": system_prompt(lang)},
+        {
+            "role": "system",
+            "content": system_prompt(
+                lang, tools.now() if tools is not None else datetime.now(VANCOUVER)
+            ),
+        },
         *history,
         {"role": "user", "content": body.message},
     ]
     try:
-        async for event in chat.stream(messages):
-            if isinstance(event, ProviderSelected):
+        async for event in agent_loop.run(chat, session, schemas, messages):
+            if isinstance(event, ToolStarted):
+                yield sse("tool", {"phase": "start", "id": event.id, "name": event.name})
+            elif isinstance(event, ToolFinished):
+                summary.setdefault("tools", []).append([event.name, event.status, event.ms])
+                yield sse(
+                    "tool",
+                    {
+                        "phase": "end",
+                        "id": event.id,
+                        "name": event.name,
+                        "status": event.status,
+                        "ms": event.ms,
+                    },
+                )
+                if event.display is not None:
+                    yield sse("map", event.display)
+            elif isinstance(event, ProviderSelected):
                 summary["provider"] = event.name
                 yield sse(
                     "provider",

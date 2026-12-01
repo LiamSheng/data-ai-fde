@@ -9,6 +9,7 @@ dependencies = [
     "httpx>=0.27",
     "openai>=1.55",
     "tzdata>=2026.6",
+    "google-auth[requests]>=2.63.1",
 ]
 
 [dependency-groups]

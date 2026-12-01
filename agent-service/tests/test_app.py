@@ -12,9 +12,11 @@ from agent_service.llm import (
     LLMUnavailable,
     ProviderSelected,
     TextDelta,
+    ToolCall,
     Usage,
 )
 from agent_service.router import RouterDecision, RouterUnavailable
+from agent_service.tools import ToolOutcome
 
 
 class FakeRouter:
@@ -34,7 +36,7 @@ class FakeChat:
     def __init__(self, events=(), error=None):
         self.events, self.error, self.calls = list(events), error, []
 
-    async def stream(self, messages):
+    async def stream(self, messages, tools=None):
         self.calls.append(messages)
         for event in self.events:
             yield event
@@ -42,8 +44,8 @@ class FakeChat:
             raise self.error
 
 
-async def post(router, chat, **body):
-    app = create_app(router=router, chat=chat)
+async def post(router, chat, tools=None, **body):
+    app = create_app(router=router, chat=chat, tools=tools)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
@@ -145,3 +147,75 @@ async def test_a_conversation_started_in_chinese_tells_the_llm_to_answer_in_chin
 def test_language_is_chinese_only_with_chinese_characters():
     assert replies.language("99 路晚点吗") == "zh"
     assert replies.language("Is the 99 late?") == "en"
+
+
+class OneTool:
+    """Tools stand-in: one schema, every call answered ok, with a fixed clock."""
+
+    schemas = [{"type": "function", "function": {"name": "plan_trip"}}]
+
+    def __init__(self, display=None):
+        self.executed, self.display = [], display
+
+    def now(self):
+        from datetime import datetime
+
+        from agent_service.trip_plan import VANCOUVER
+
+        return datetime(2026, 12, 1, 7, 30, tzinfo=VANCOUVER)
+
+    def new_request(self):
+        tools = self
+
+        class Session:
+            async def execute(self, name, arguments):
+                tools.executed.append(name)
+                return ToolOutcome("ok", '{"status":"ok"}', ms=7, display=tools.display)
+
+        return Session()
+
+
+class TurnsChat:
+    def __init__(self, turns):
+        self.turns, self.prompts = list(turns), []
+
+    async def stream(self, messages, tools=None):
+        self.prompts.append(messages[0]["content"])
+        for event in self.turns.pop(0):
+            yield event
+
+
+async def test_a_tool_call_streams_start_and_end_events_then_the_answer():
+    chat = TurnsChat(
+        [
+            [ProviderSelected("siliconflow", "m"), ToolCall("c1", "plan_trip", "{}")],
+            [ProviderSelected("siliconflow", "m"), TextDelta("Take the 99.")],
+        ]
+    )
+    tools = OneTool()
+    response = await post(FakeRouter(), chat, tools, message="How do I get to UBC?")
+    parsed = events(response)
+    names = [name for name, _ in parsed]
+    assert names == ["meta", "router", "provider", "tool", "tool", "provider", "delta", "done"]
+    start, end = parsed[3][1], parsed[4][1]
+    assert start == {"phase": "start", "id": "c1", "name": "plan_trip"}
+    assert end == {"phase": "end", "id": "c1", "name": "plan_trip", "status": "ok", "ms": 7}
+    assert tools.executed == ["plan_trip"] and parsed[-1][1] == {"reason": "answered"}
+    # The model is told the local time, to turn "tomorrow at 8" into depart_at.
+    assert "Tuesday 2026-12-01 07:30" in chat.prompts[0]
+
+
+async def test_out_of_scope_never_reaches_the_tools():
+    tools = OneTool()
+    response = await post(FakeRouter(in_scope=False), TurnsChat([]), tools, message="tell a joke")
+    assert events(response)[-1][1] == {"reason": "out_of_scope"} and tools.executed == []
+
+
+async def test_route_geometry_goes_to_the_page_after_the_tool_and_never_to_the_model():
+    display = {"routes": [{"number": 1, "steps": [{"mode": "WALK", "polyline": "xyz"}]}]}
+    chat = TurnsChat([[ToolCall("c1", "plan_trip", "{}")], [TextDelta("1. Take the 99.")]])
+    response = await post(FakeRouter(), chat, OneTool(display), message="How do I get to UBC?")
+    parsed = events(response)
+    names = [name for name, _ in parsed]
+    assert names[names.index("tool") : names.index("tool") + 3] == ["tool", "tool", "map"]
+    assert parsed[names.index("map")][1] == display
