@@ -151,12 +151,20 @@ def check_numbering(answer: str, f: dict) -> list[str]:
     return [f"numbered item {n} is not a route number in the result" for n in sorted(stray)]
 
 
+_ENGLISH_PROSE = re.compile(r"\b(?:the|is|are|usually|and|of|on|with|minutes?)\b", re.I)
+
+
 def check_language(answer: str, lang: str) -> list[str]:
+    """English: no Chinese at all. Chinese: enough Chinese, and no English prose
+    in it -- place and line names are English, but "the", "is", "usually" are not
+    names (2026-12-01: a Chinese answer with an English evidence passage)."""
     cjk = len(_CJK.findall(answer))
     if lang == "en" and cjk:
         return [f"English expected, found {cjk} Chinese characters"]
     if lang == "zh" and cjk < 20:
         return [f"Chinese expected, found only {cjk} Chinese characters"]
+    if lang == "zh" and len(_ENGLISH_PROSE.findall(answer)) >= 4:
+        return ["English prose inside a Chinese answer"]
     return []
 
 
@@ -164,26 +172,58 @@ def check_plain_text(answer: str) -> list[str]:
     return ["Markdown in the answer"] if _MARKDOWN.search(answer) else []
 
 
-_COMPARATIVE = re.compile(
-    r"most (?:time|room|slack|buffer)|more (?:time|room|slack|buffer)|roomi|comfortabl|"
-    r"最充裕|更充裕|更宽裕|最宽裕|余量最|时间最多|更从容|最从容",
+_SUPERLATIVE = re.compile(
+    r"most (?:time|room|slack|buffer)|roomiest|"
+    r"最充裕|最宽裕|余量最|时间最多|最从容",
     re.IGNORECASE,
 )
+_ROUTE_NAMED = re.compile(r"(?:route|option|路线|方案|第)\s*(\d)|(\d)\s*号", re.IGNORECASE)
 
 
-def check_named_winner(answer: str, winner: int | None, others: set[int]) -> list[str]:
-    """Heuristic: a sentence comparing connection room names the code's winner and
-    no other route. Weak (M8: Contains-style checks are brittle); read the misses."""
+def check_named_winner(answer: str, winner: int | None) -> list[str]:
+    """Heuristic: each "most room" claim is about the code's winner, judged by the
+    route named nearest to the claim in its sentence. Other routes may be named
+    for contrast ("9 minutes against route 1's 3"): the 2026-12-01 run flagged
+    five such correct answers when any other route in the sentence failed it.
+    Still brittle (M8); read the misses."""
     if winner is None:
         return []
-    sentences = re.split(r"(?<=[.!?。！？])\s*|\n", answer)
-    comparing = [s for s in sentences if _COMPARATIVE.search(s)]
-    if not comparing:
-        return [f"no sentence compares the connections (expected route {winner})"]
-    for s in comparing:
-        named = {int(n) for n in re.findall(r"(?:route|option|路线|方案|第)\s*(\d)", s, re.I)}
-        if named and winner not in named:
-            return [f"comparison names route(s) {sorted(named)}, expected {winner}: {s[:80]!r}"]
-        if named & others:
-            return [f"comparison also names route(s) {sorted(named & others)}: {s[:80]!r}"]
+    sentences = re.split(r"(?<=[.!?。！？；;])\s*|\n", answer)
+    claims = 0
+    for s in sentences:
+        for claim in _SUPERLATIVE.finditer(s):
+            named = [
+                (abs(m.start() - claim.start()), int(m.group(1) or m.group(2)))
+                for m in _ROUTE_NAMED.finditer(s)
+            ]
+            if not named:
+                continue
+            claims += 1
+            subject = min(named)[1]
+            if subject != winner:
+                return [f"'most room' is said of route {subject}, expected {winner}: {s[:80]!r}"]
+    return [] if claims else [f"no sentence names the route with the most room ({winner})"]
+
+
+_TIGHT = re.compile(r"(?<!not )\btight\b|\brisky\b|偏紧|很紧|较紧|太紧|紧凑|来不及", re.IGNORECASE)
+
+
+def check_risk_wording(answer: str, tool_results: list[str]) -> list[str]:
+    """What the answer says about connections agrees with the risk labels: no
+    "tight" when every label is low or unknown, and "tight" when one is high or
+    elevated. Heuristic (word lists); 2026-12-01: a low-risk 3-minute connection
+    was called tight."""
+    risks = set()
+    for content in tool_results:
+        try:
+            data = json.loads(content)
+        except ValueError:
+            continue
+        for route in data.get("routes", []):
+            risks |= {r.get("risk") for r in route.get("transfer_risks", [])}
+    says_tight = bool(_TIGHT.search(answer))
+    if says_tight and risks <= {"low", "unknown"}:
+        return [f"calls a connection tight, but the risks are {sorted(risks) or 'none'}"]
+    if not says_tight and risks & {"high", "elevated"}:
+        return ["a high or elevated transfer risk is not called tight"]
     return []

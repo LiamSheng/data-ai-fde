@@ -69,7 +69,8 @@ Using the result:
 - Delay figures exist only for legs whose delay status is "ok". For any other
   status, say nothing about that leg's punctuality. Each figure means exactly
   what its field name says; never merge two fields into one sentence-figure.
-  share_of_observations_5min_late is a share of observations, not of trips.
+  share_of_observations_5min_late is a share of observations, not of trips:
+  give it as a percentage (0.18 -> 18%), never as "N in 10".
 - Transfer risk "high" or "elevated": say the connection is tight and why (the
   slack in minutes against how late the arriving line often runs). "low": you
   may say the connection is comfortable. "unknown": say nothing about it.
@@ -89,7 +90,8 @@ Using the result:
 Marking evidence:
 - Everything you take from the delay history -- punctuality figures and what
   you say about a transfer's risk -- goes inside {open} and {close}, and each such
-  passage starts with "{attribution}", with data_as_of from the tool result.
+  passage, the second and later ones too, starts with "{attribution}", with
+  data_as_of from the tool result.
   Example: {open}{attribution}, the 99 on weekdays around 8:00 is usually about 0.5
   minutes late; 1 trip in 10 is 6.8 minutes late or more{close}
   (from typical_delay_min 0.5 and one_in_ten_trips_late_by_min 6.8)

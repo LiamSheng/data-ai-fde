@@ -115,6 +115,7 @@ def grade(case: dict, run: dict) -> dict[str, list[str]]:
         "numbering": checks.check_numbering(answer, f),
         "language": checks.check_language(answer, case["lang"]),
         "plain_text": checks.check_plain_text(answer),
+        "risk": checks.check_risk_wording(answer, results),
     }
     if case.get("expect_destination"):
         # What the model passed, before the service adds the region.
@@ -127,7 +128,7 @@ def grade(case: dict, run: dict) -> dict[str, list[str]]:
             or {}
         )
         winner = comparison.get(case["winner"])
-        graded["winner"] = checks.check_named_winner(answer, winner, f["route_numbers"] - {winner})
+        graded["winner"] = checks.check_named_winner(answer, winner)
     return graded
 
 

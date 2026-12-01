@@ -72,12 +72,39 @@ def test_a_slack_equal_to_a_delay_figure_is_not_taken_for_one():
     assert checks.check_evidence("The 049 is usually 2.5 minutes late.", f, "en", None)
 
 
-def test_the_wrong_roomiest_route_fails_the_winner_check():
-    f = facts("two_transfers")
-    right = "Route 2 gives you the most time to transfer: 9 minutes at Metrotown."
-    wrong = "Route 1 gives you the most time to transfer."
-    assert checks.check_named_winner(right, 2, f["route_numbers"] - {2}) == []
-    assert checks.check_named_winner(wrong, 2, f["route_numbers"] - {2})
+def test_the_winner_check_judges_the_route_the_claim_is_about():
+    contrast = "Route 2 gives you the most time to transfer, 9 minutes against route 1's 3."
+    zh = "路线 2 的换乘余量最大，但比最快的路线 1 慢 20 分钟。"
+    assert checks.check_named_winner(contrast, 2) == []
+    assert checks.check_named_winner(zh, 2) == []
+    assert checks.check_named_winner("换乘最充裕的是 2 号。", 2) == []
+    assert checks.check_named_winner("Route 1 gives you the most time to transfer.", 2)
+    assert checks.check_named_winner("Both routes work.", 2)  # no claim at all
+
+
+def tool_result(fixture):
+    tools = Tools(snapshot(), _Routes(FIXTURES[fixture]()), clock=lambda: NOW)
+    args = json.dumps({"origin": "A", "destination": "B"})
+    return [asyncio.run(tools.new_request().execute("plan_trip", args)).content]
+
+
+def test_risk_wording_must_match_the_labels():
+    low, high = tool_result("two_transfers"), tool_result("tight_high_risk")
+    assert checks.check_risk_wording("The connection is tight.", low)
+    assert checks.check_risk_wording("The connection is comfortable.", low) == []
+    assert checks.check_risk_wording("两处换乘的紧张程度都评为低。", low) == []
+    assert checks.check_risk_wording("The connection is comfortable.", high)
+    assert checks.check_risk_wording("The connection at Oakridge is tight.", high) == []
+
+
+def test_english_prose_inside_a_chinese_answer_fails():
+    names = (
+        "1. 在 Waterfront Station 乘 Expo Line 到 Metrotown Station，换乘 049 到 "
+        "UBC Exchange，全程约 61 分钟，在 Metrotown 换乘余量充足，不用赶时间。"
+    )
+    mixed = names + "根据数据，the Expo Line on weekdays is usually about 0.2 minutes late."
+    assert checks.check_language(names, "zh") == []
+    assert checks.check_language(mixed, "zh")
 
 
 def test_language_numbering_and_markdown():

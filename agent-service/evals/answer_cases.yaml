@@ -78,7 +78,7 @@ cases:
   # says which place it searched for; the service adds the region.
   - id: complete-place-en
     message: How do I get from Metrotown to Waterfront?
-    fixture: direct_99
+    fixture: metrotown_waterfront
     lang: en
     expect_status: ok
     expect_destination: Waterfront Station

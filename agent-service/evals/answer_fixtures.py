@@ -199,7 +199,23 @@ def destination_not_found():
     }
 
 
+def metrotown_waterfront():
+    expo = transit(
+        None,
+        "Expo Line",
+        "08:05",
+        "08:23",
+        "Metrotown Station",
+        "Waterfront Station",
+        "Waterfront",
+        stops=11,
+        vehicle="SUBWAY",
+    )
+    return _routes([walk(120), expo, walk(60)], minutes=[22])
+
+
 FIXTURES = {
+    "metrotown_waterfront": metrotown_waterfront,
     "direct_99": direct_99,
     "two_transfers": two_transfers,
     "tight_high_risk": tight_high_risk,
