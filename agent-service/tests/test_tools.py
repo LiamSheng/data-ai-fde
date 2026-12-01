@@ -8,7 +8,7 @@ import pytest
 from test_trip_plan import B99, google, snapshot
 
 from agent_service.llm import ToolCallAssembler
-from agent_service.routes_client import RoutesClient
+from agent_service.routes_client import RoutesClient, regional
 from agent_service.tools import Tools
 from agent_service.trip_plan import VANCOUVER
 
@@ -154,3 +154,24 @@ async def test_a_partial_match_is_passed_to_the_model():
     assert outcome.status == "ok" and json.loads(outcome.content)["partial_match"] == [
         "destination"
     ]
+
+
+@pytest.mark.parametrize(
+    ("place", "sent"),
+    [
+        ("Waterfront Station", "Waterfront Station, BC, Canada"),
+        ("UBC", "UBC, BC, Canada"),  # "UBC" is not "BC"
+        ("6000 Student Union Blvd, Vancouver, BC", "6000 Student Union Blvd, Vancouver, BC"),
+        ("Metrotown, Burnaby B.C.", "Metrotown, Burnaby B.C."),
+    ],
+)
+def test_the_region_is_added_in_code_unless_the_place_names_the_province(place, sent):
+    assert regional(place) == sent
+
+
+async def test_google_receives_the_regional_place_and_a_region_code():
+    seen = []
+    await tools(answering(seen=seen)).new_request().execute("plan_trip", args())
+    body = json.loads(seen[0].content)
+    assert body["origin"]["address"] == "Commercial-Broadway, BC, Canada"
+    assert body["regionCode"] == "ca"

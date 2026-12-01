@@ -84,6 +84,15 @@ class PlanTripArgs(BaseModel):
         return value.strip()
 
 
+# [2026-12-01] The model completes the name it understood; the service adds the
+# region (routes_client.regional), so the model never has to.
+PLACE_DESCRIPTION = (
+    "The place as a full name Google can find: a station with 'Station' "
+    "(Waterfront -> Waterfront Station), a landmark or street address as given. "
+    "Do not add the city or province."
+)
+
+
 PLAN_TRIP_SCHEMA = {
     "type": "function",
     "function": {
@@ -99,11 +108,11 @@ PLAN_TRIP_SCHEMA = {
             "properties": {
                 "origin": {
                     "type": "string",
-                    "description": "Place name or address as the user gave it.",
+                    "description": PLACE_DESCRIPTION,
                 },
                 "destination": {
                     "type": "string",
-                    "description": "Place name or address as the user gave it.",
+                    "description": PLACE_DESCRIPTION,
                 },
                 "depart_at": {
                     "type": "string",

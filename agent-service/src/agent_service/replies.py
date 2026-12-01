@@ -24,16 +24,14 @@ def language(message: str) -> str:
     return "zh" if _CJK.search(message) else "en"
 
 
+# [2026-12-01] The example is a question the assistant can answer: it used to
+# suggest "how late is the 99", which plan_trip cannot answer without two places.
 OUT_OF_SCOPE = {
     "en": (
-        "I can only help with public transit in Metro Vancouver, such as route "
-        "delays, cancellations, detours and how weather affects travel. Try asking, "
-        "for example, how late the 99 usually runs on weekday afternoons."
+        "I can only help with getting around Metro Vancouver by public transit. "
+        "Try asking, for example, how to get from Metrotown to UBC."
     ),
-    "zh": (
-        "我只能回答大温地区公共交通相关的问题，比如线路延误、车次取消、绕行，"
-        "以及天气对出行的影响。你可以试着问：99 路工作日下午一般晚多少？"
-    ),
+    "zh": ("我只能回答大温地区公共交通出行相关的问题。你可以试着问：从 Metrotown 到 UBC 怎么走？"),
 }
 
 INTERRUPTED = {

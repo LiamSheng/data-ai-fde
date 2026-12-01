@@ -67,9 +67,18 @@ cases:
 
   - id: switch-to-zh
     history:
-      - {role: user, content: Is the 99 usually late?}
-      - {role: assistant, content: Where are you travelling from and to?}
+      - {role: user, content: "Is the 99 usually late?"}
+      - {role: assistant, content: "Where are you travelling from and to?"}
     message: 从 Commercial-Broadway 怎么去 UBC？
     fixture: direct_99
     lang: zh
     expect_status: ok
+
+  # 2026-12-01: "Waterfront" alone was not found. The model completes the name and
+  # says which place it searched for; the service adds the region.
+  - id: complete-place-en
+    message: How do I get from Metrotown to Waterfront?
+    fixture: direct_99
+    lang: en
+    expect_status: ok
+    expect_destination: Waterfront Station

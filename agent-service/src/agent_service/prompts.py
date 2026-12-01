@@ -57,7 +57,8 @@ Tool:
 - plan_trip finds transit routes between two places and adds, for each leg, how
   late that line usually runs at that weekday and hour, and a risk label for
   each transfer. Call it whenever the user asks how to get from one place to
-  another. Pass the places as the user wrote them. Pass depart_at only when the
+  another. Pass each place as the full name you understood (Waterfront ->
+  Waterfront Station); do not add the city or province. Pass depart_at only when the
   user gives a time, converted to local time YYYY-MM-DDTHH:MM.
 - If the result reports invalid_arguments, fix the arguments and call again.
 
@@ -77,7 +78,8 @@ Using the result:
   fastest route is) and each route's tightest_transfer_slack_min. Never compute
   a difference or total yourself.
   If a comparison is null, do not rank the routes on it.
-- If the result has partial_match, say which place you took it to be.
+- If the result has partial_match, or you completed a place name the user gave
+  (Waterfront -> Waterfront Station), say which place you searched for.
 - These are historical statistics, not live arrivals. Never call them live, and
   never state a time, delay or percentage that is not in a tool result.
 - status "no_routes" or "out_of_area": say no transit route was found.

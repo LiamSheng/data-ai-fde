@@ -116,6 +116,11 @@ def grade(case: dict, run: dict) -> dict[str, list[str]]:
         "language": checks.check_language(answer, case["lang"]),
         "plain_text": checks.check_plain_text(answer),
     }
+    if case.get("expect_destination"):
+        # What the model passed, before the service adds the region.
+        sent = [call[1] for call in run["google_calls"]]
+        wanted = case["expect_destination"].lower()
+        graded["place"] = [] if any(wanted in d.lower() for d in sent) else [f"sent {sent}"]
     if case.get("winner"):
         comparison = (
             next((json.loads(c).get("comparison") for c in results if '"comparison"' in c), None)

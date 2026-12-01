@@ -40,6 +40,22 @@ class RoutesError(RuntimeError):
         self.reason = reason
 
 
+_PROVINCE = re.compile(r"(?<!\w)(?:BC|B\.C\.|British Columbia)(?!\w)", re.IGNORECASE)
+REGION_SUFFIX = ", BC, Canada"
+
+
+def regional(place: str) -> str:
+    """The place as sent to Google: with the province, unless it already names it.
+
+    [2026-12-01] "Waterfront" alone was not found; the service covers Metro
+    Vancouver only, so the region is added in code, every time, rather than asked
+    of the model (M5). The model separately completes the name ("Waterfront
+    Station"); code cannot know which Waterfront was meant. The word boundaries
+    keep "UBC" from counting as "BC".
+    """
+    return place if _PROVINCE.search(place) else place + REGION_SUFFIX
+
+
 class RoutesClient:
     def __init__(self, client: httpx.AsyncClient, api_key: str):
         self._client, self._key = client, api_key
@@ -50,9 +66,11 @@ class RoutesClient:
         here is already past when Google reads it, and a departure in the past is
         one suspect for the 2026-11-30 "no routes" answer."""
         body = {
-            "origin": {"address": origin},
-            "destination": {"address": destination},
+            "origin": {"address": regional(origin)},
+            "destination": {"address": regional(destination)},
             "travelMode": "TRANSIT",
+            # Ranks Canadian matches first; the suffix below does the real work.
+            "regionCode": "ca",
             "computeAlternativeRoutes": True,
             "languageCode": "en",
         }
