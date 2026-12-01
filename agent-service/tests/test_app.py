@@ -199,7 +199,14 @@ async def test_a_tool_call_streams_start_and_end_events_then_the_answer():
     assert names == ["meta", "router", "provider", "tool", "tool", "provider", "delta", "done"]
     start, end = parsed[3][1], parsed[4][1]
     assert start == {"phase": "start", "id": "c1", "name": "plan_trip"}
-    assert end == {"phase": "end", "id": "c1", "name": "plan_trip", "status": "ok", "ms": 7}
+    assert end == {
+        "phase": "end",
+        "id": "c1",
+        "name": "plan_trip",
+        "status": "ok",
+        "ms": 7,
+        "args": None,
+    }
     assert tools.executed == ["plan_trip"] and parsed[-1][1] == {"reason": "answered"}
     # The model is told the local time, to turn "tomorrow at 8" into depart_at.
     assert "Tuesday 2026-12-01 07:30" in chat.prompts[0]

@@ -33,6 +33,27 @@ EARLIEST = timedelta(minutes=5)
 LATEST = timedelta(days=7)
 
 
+def geocoding(google: dict) -> dict:
+    """How Google read each address: found (status code 0 or absent), partial match,
+    and the place types, e.g. ["transit_station"]. Never the place id or coordinates."""
+    results = google.get("geocodingResults") or {}
+    places = {}
+    for end in ("origin", "destination"):
+        waypoint = results.get(end) or {}
+        status = waypoint.get("geocoderStatus") or {}
+        places[end] = {
+            "found": not status.get("code"),
+            "partial_match": bool(waypoint.get("partialMatch")),
+            "types": [str(t)[:40] for t in waypoint.get("type", [])][:5],
+        }
+    return places
+
+
+def _with(outcome: "ToolOutcome", args: dict) -> "ToolOutcome":
+    outcome.args = args
+    return outcome
+
+
 @dataclass
 class ToolOutcome:
     """What the loop sends back to the model, and what it reports to the client."""
@@ -42,6 +63,9 @@ class ToolOutcome:
     ms: int = 0
     # For the page, never the model: plan_trip's route geometry for the map.
     display: dict | None = None
+    # For the log and the debug drawer: the arguments as read, and how Google read
+    # the places. None when the call never got that far (bad arguments, no budget).
+    args: dict | None = None
 
 
 class PlanTripArgs(BaseModel):
@@ -176,17 +200,40 @@ class ToolSession:
             # Bad arguments do not spend the budget: the model is expected to fix them.
             return _error("invalid_arguments", _short(error))
         self.remaining[name] -= 1
+        # The arguments as the tool read them, for the log and the debug drawer: without
+        # them a "no routes" cannot be told apart from a misread place (2026-11-30).
+        outcome_args = {
+            "origin": args.origin,
+            "destination": args.destination,
+            "depart_at": args.depart_at,
+        }
         try:
-            google = await self.tools.routes.transit(args.origin, args.destination, depart)
+            google = await self.tools.routes.transit(
+                args.origin, args.destination, None if args.depart_at is None else depart
+            )
         except RoutesError as error:
-            return _error("error", f"route search failed ({error.reason})")
+            return _with(_error("error", f"route search failed ({error.reason})"), outcome_args)
         except Exception:  # noqa: BLE001 - a bug must reach the model as a failure, not a hang
             log.exception("plan_trip failed")
-            return _error("error", "route search failed (internal error)")
+            return _with(_error("error", "route search failed (internal error)"), outcome_args)
+        places = geocoding(google)
+        unfound = [end for end, place in places.items() if not place["found"]]
+        if unfound:
+            outcome = _error(
+                "place_not_found",
+                f"Google could not find the {' and the '.join(unfound)}; ask the user for a "
+                "fuller name or address",
+            )
+            return _with(outcome, {**outcome_args, "places": places})
         result = build_result(google, self.tools.snapshot)
         payload = result.model_dump(exclude_none=True)
         payload["depart_at_local"] = depart.strftime("%Y-%m-%dT%H:%M")
-        return ToolOutcome(result.status, _json(payload), display=map_display(result))
+        # A partial match is Google guessing: the model should say how it read the place.
+        guessed = [end for end, place in places.items() if place.get("partial_match")]
+        if guessed:
+            payload["partial_match"] = guessed
+        outcome = ToolOutcome(result.status, _json(payload), display=map_display(result))
+        return _with(outcome, {**outcome_args, "places": places})
 
 
 def _short(error: Exception) -> str:

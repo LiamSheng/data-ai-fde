@@ -25,6 +25,9 @@ FIELD_MASK = ",".join(
         "routes.legs.steps.transitDetails",
         # [2026-11-30] Geometry for the map beside the chat; it never reaches the model.
         "routes.legs.steps.polyline.encodedPolyline",
+        # [2026-12-01] How Google read each address: a failed lookup is "place not found",
+        # not "no route", and a partial match explains a surprising answer.
+        "geocodingResults",
     ]
 )
 TIMEOUT_S = 10.0
@@ -41,18 +44,22 @@ class RoutesClient:
     def __init__(self, client: httpx.AsyncClient, api_key: str):
         self._client, self._key = client, api_key
 
-    async def transit(self, origin: str, destination: str, depart_at: datetime) -> dict:
-        """depart_at must be aware; it is sent as UTC (Google's "Z" timestamps)."""
-        if depart_at.tzinfo is None:
-            raise ValueError("depart_at must carry a time zone")
+    async def transit(self, origin: str, destination: str, depart_at: datetime | None) -> dict:
+        """depart_at must be aware; it is sent as UTC (Google's "Z" timestamps).
+        None means "leave now" and sends no time at all [2026-12-01]: "now" computed
+        here is already past when Google reads it, and a departure in the past is
+        one suspect for the 2026-11-30 "no routes" answer."""
         body = {
             "origin": {"address": origin},
             "destination": {"address": destination},
             "travelMode": "TRANSIT",
             "computeAlternativeRoutes": True,
-            "departureTime": depart_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "languageCode": "en",
         }
+        if depart_at is not None:
+            if depart_at.tzinfo is None:
+                raise ValueError("depart_at must carry a time zone")
+            body["departureTime"] = depart_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         try:
             try:
                 return await self._post(body)

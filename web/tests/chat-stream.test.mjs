@@ -83,8 +83,11 @@ test('tool events track each call, and the status line follows them until text a
   assert.equal(statusLine(turn), 'Thinking…');
   turn = applyEvent(turn, { event: 'tool', data: { phase: 'start', id: 'c1', name: 'plan_trip' } });
   assert.equal(statusLine(turn), 'Finding routes…');
-  turn = applyEvent(turn, { event: 'tool', data: { phase: 'end', id: 'c1', name: 'plan_trip', status: 'ok', ms: 812 } });
-  assert.deepEqual(turn.tools, [{ id: 'c1', name: 'plan_trip', status: 'ok', ms: 812 }]);
+  turn = applyEvent(turn, { event: 'tool', data: { phase: 'end', id: 'c1', name: 'plan_trip', status: 'ok', ms: 812,
+    args: { origin: 'Metrotown', destination: 'Waterfront', depart_at: null } } });
+  assert.deepEqual(turn.tools, [
+    { id: 'c1', name: 'plan_trip', status: 'ok', ms: 812, args: 'Metrotown → Waterfront · now' },
+  ]);
   assert.equal(statusLine(turn), 'Thinking…');
   turn = applyEvent(turn, { event: 'delta', data: { text: 'Take the 99.' } });
   assert.equal(statusLine(turn), null);

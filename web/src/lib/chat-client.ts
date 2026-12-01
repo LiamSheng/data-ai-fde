@@ -144,9 +144,9 @@ export function startChat(doc: Document, url = CHAT_URL): void {
       ['provider', p ? `${p.name} · ${p.model}${p.skipped.length ? ` · skipped ${p.skipped.map(([n, why]) => `${n} (${why})`).join(', ')}` : ''}` : '—',
         p?.skipped.length ? 'warn' : undefined],
       ['tools', turn.tools.length
-        ? turn.tools.map((t) => `${t.name} · ${t.status ?? 'running'}${t.ms === null ? '' : ` · ${t.ms} ms`}`).join('; ')
+        ? turn.tools.map((t) => `${t.name} · ${t.status ?? 'running'}${t.ms === null ? '' : ` · ${t.ms} ms`}${t.args ? ` · ${t.args}` : ''}`).join('; ')
         : '—',
-        turn.tools.some((t) => t.status !== null && !['ok', 'no_routes', 'out_of_area'].includes(t.status)) ? 'warn' : undefined],
+        turn.tools.some((t) => t.status !== null && !['ok', 'no_routes', 'out_of_area', 'place_not_found'].includes(t.status)) ? 'warn' : undefined],
       ['tokens', turn.usage ? `${turn.usage.input_tokens} in · ${turn.usage.output_tokens} out` : '—'],
       ['timing', `first text ${timing.firstTextMs ?? '—'} ms · total ${timing.totalMs} ms`],
       ['result', note ?? (turn.error ? `${turn.reason} · ${turn.error.code}` : turn.reason ?? '—'),

@@ -133,7 +133,9 @@ def test_without_usable_history_a_leg_has_a_reason_and_no_numbers():
     statuses = [r.legs[0].delay for r in result.routes]
     assert [d.status for d in statuses] == ["insufficient", "unmatched", "error"]
     for delay in statuses:
-        assert delay.median_min is None and delay.p90_min is None and delay.late_share is None
+        assert delay.typical_delay_min is None
+        assert delay.one_in_ten_trips_late_by_min is None
+        assert delay.share_of_observations_5min_late is None
 
 
 def test_the_day_type_comes_from_the_snapshot_calendar():
@@ -270,3 +272,17 @@ async def test_a_snapshot_that_cannot_be_downloaded_or_read_stops_startup(status
     )
     with pytest.raises(SnapshotError, match=match):
         await fetch("gs://b/o.json", client, token=lambda: "tok")
+
+
+def test_route_comparisons_are_made_in_code():
+    """Finding b: the model picked the wrong route as the roomiest connection."""
+    tight = google([EXPO, walk(120), B99])  # 3.0 min of slack
+    roomy_expo = transit(None, "Expo Line", "2026-12-01T08:00", "2026-12-01T08:15", alight="Hub")
+    roomy = google([roomy_expo, walk(60), B99])["routes"][0]  # 08:15 + 1 min walk, 9 min
+    result = build_result({"routes": tight["routes"] + [roomy]}, snapshot())
+    first, second = result.routes
+    assert first.tightest_transfer_slack_min == 3.0
+    assert second.tightest_transfer_slack_min == 9.0
+    assert result.comparison["most_transfer_slack"] == 2
+    assert result.comparison["fewest_transfers"] is None  # a tie is no winner
+    assert build_result(tight, snapshot()).comparison is None  # one route, nothing to compare

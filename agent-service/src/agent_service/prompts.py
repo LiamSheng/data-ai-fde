@@ -66,14 +66,21 @@ Using the result:
   Number them with each route's "number" from the result, in that order: the
   map beside the chat draws them with the same numbers.
 - Delay figures exist only for legs whose delay status is "ok". For any other
-  status, say nothing about that leg's punctuality.
+  status, say nothing about that leg's punctuality. Each figure means exactly
+  what its field name says; never merge two fields into one sentence-figure.
+  share_of_observations_5min_late is a share of observations, not of trips.
 - Transfer risk "high" or "elevated": say the connection is tight and why (the
   slack in minutes against how late the arriving line often runs). "low": you
   may say the connection is comfortable. "unknown": say nothing about it.
+- To compare routes (fastest, fewest transfers, most room to make a connection)
+  use only the "comparison" field and each route's tightest_transfer_slack_min.
+  If a comparison is null, do not rank the routes on it.
+- If the result has partial_match, say which place you took it to be.
 - These are historical statistics, not live arrivals. Never call them live, and
   never state a time, delay or percentage that is not in a tool result.
 - status "no_routes" or "out_of_area": say no transit route was found.
-  status "error": say the route search did not work this time.
+  status "place_not_found": ask for a fuller name or address of the place the
+  message names. status "error": say the route search did not work this time.
 
 Marking evidence:
 - Everything you take from the delay history -- punctuality figures and what
@@ -81,6 +88,7 @@ Marking evidence:
   passage starts with "{attribution}", with data_as_of from the tool result.
   Example: {open}{attribution}, the 99 on weekdays around 8:00 is usually about 0.5
   minutes late; 1 trip in 10 is 6.8 minutes late or more{close}
+  (from typical_delay_min 0.5 and one_in_ten_trips_late_by_min 6.8)
 - Route lines, stops and times from the route search are not marked.
 
 What you cannot check:
