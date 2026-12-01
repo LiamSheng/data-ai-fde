@@ -106,7 +106,7 @@ Deploy `main` from the `main` branch; the `showcase` branch owns the `dev` deplo
 `dbt run-operation deploy_route_delay_summary` and `dbt docs generate`, then
 `agent_snapshot`, which writes the agent's delay snapshot
 (`contracts/agent-delay-snapshot`) to
-`/Volumes/workspace/transit_dev_gold/agent/delay_snapshot.json`. Consume
+`/Volumes/workspace/transit_dev_gold/agent_export/delay_snapshot.json`. Consume
 Gold only after the whole run and its tests pass. The Genie space can only be
 created once its tables exist, so in a fresh workspace deploy, run the Job, then
 deploy again. To change the space, edit `databricks/genie/instructions.md` or
@@ -145,9 +145,11 @@ row with `LATERAL`: Photon fails to compile that on a SQL warehouse
 (`PHOTON_EXPR_COMPILATION_FAILED`, checked 2026-11-30). The Day types cover
 yesterday to 90 days ahead of the build; while the schedule stays paused the
 snapshot ages, and after 90 days the agent reports an error for trips instead of
-guessing a Day type. Fetch it for local runs with
-`databricks fs cp dbfs:/Volumes/workspace/transit_dev_gold/agent/delay_snapshot.json
-../agent-service/data/ --profile transit-dev`.
+guessing a Day type. The Volume is external
+(`gs://transit-agent-snapshot-26/volume/`), so agent-service downloads the file
+itself at startup (`DELAY_SNAPSHOT_PATH=gs://…`); nobody copies it. The bucket is
+`infra/terraform/agent_snapshot_bucket.tf`; the write credential and external
+location, scoped to that bucket alone, are `infra/databricks-access/agent_snapshot.tf`.
 
 **Health check** (task `health_check`, fails the run and emails the deployer):
 

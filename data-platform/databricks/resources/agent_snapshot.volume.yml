@@ -1,10 +1,14 @@
 resources:
   volumes:
-    # Holds the agent's delay snapshot (contracts/agent-delay-snapshot), written by the
-    # slice Job's agent_snapshot task. The Gold schema itself is created by dbt.
-    agent_snapshot:
+    # [2026-12-01] External: files written here land in gs://transit-agent-snapshot-26/volume/,
+    # which agent-service downloads at startup, so nobody copies the snapshot by hand. The
+    # external location and its write-only-this-bucket credential are in
+    # infra/databricks-access/agent_snapshot.tf; the Gold schema is created by dbt. Replaces the
+    # managed volume `agent` (2026-11-30), whose copy the service could not reach.
+    agent_export:
       catalog_name: ${var.catalog}
       schema_name: ${var.schema_prefix}_gold
-      name: agent
-      volume_type: MANAGED
-      comment: Agent delay snapshot, replaced whole after each slice run.
+      name: agent_export
+      volume_type: EXTERNAL
+      storage_location: gs://transit-agent-snapshot-26/volume/
+      comment: Agent delay snapshot, replaced whole after each slice run; read by agent-service.

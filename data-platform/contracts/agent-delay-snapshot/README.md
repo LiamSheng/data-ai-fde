@@ -20,7 +20,8 @@ Rules the agent relies on:
   unless `is_sufficient`, as the function returns them.
 - The agent re-implements none of these rules; it only lower-cases and trims keys.
 
-Written to `/Volumes/<catalog>/<schema_prefix>_gold/agent/delay_snapshot.json`
-(main: `/Volumes/workspace/transit_dev_gold/agent/delay_snapshot.json`), replaced
+Written to `/Volumes/<catalog>/<schema_prefix>_gold/agent_export/delay_snapshot.json`
+(main: `/Volumes/workspace/transit_dev_gold/agent_export/delay_snapshot.json`, an external
+volume whose file is `gs://transit-agent-snapshot-26/volume/delay_snapshot.json`), replaced
 whole on each run (`databricks/agent_snapshot/export_snapshot.py`). A run that
 would write an empty or rule-breaking document fails instead.

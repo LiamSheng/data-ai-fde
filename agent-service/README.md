@@ -14,8 +14,10 @@ cd agent-service && uv sync && uv run pytest -q
 #   GEMINI_API_KEY=op://<vault>/<item>/<field>        scope router (required)
 #   SILICONFLOW_API_KEY=op://<vault>/<item>/<field>   LLM (required)
 #   GOOGLE_MAPS_API_KEY=op://<vault>/<item>/<field>   plan_trip's Routes API (required)
-#   DELAY_SNAPSHOT_PATH, default data/delay_snapshot.json (required file; fetch it as
-#   in data-platform/README.md, "Agent snapshot")
+#   DELAY_SNAPSHOT_PATH=gs://transit-agent-snapshot-26/volume/delay_snapshot.json
+#   (downloaded at startup with Application Default Credentials: run
+#   `gcloud auth application-default login` once; a local path also works, the
+#   default is data/delay_snapshot.json)
 #   optional: SCOPE_THRESHOLD, ROUTER_TIMEOUT_S, ROUTER_MODEL;
 #   LLM_FREE_MODEL with EXPLABS_API_KEY for an Experiential tier ahead of SiliconFlow
 # `op run` resolves them for this process only (Touch ID); --app-dir src is needed because
@@ -98,7 +100,10 @@ Gold's delay history (design: `docs/agent/plan-trip-contract.md`, outside Git).
   rule, route matching or calendar. Each leg's delay has a status (`ok`,
   `insufficient`, `unmatched`, `error`); numbers only with `ok`, never 0 in place
   of "no data".
-- A missing or malformed snapshot, or a missing Maps key, stops startup.
+- A missing or malformed snapshot, or a missing Maps key, stops startup. The
+  snapshot is read once at startup, from GCS where the slice job writes it; a
+  newer one reaches the service on its next start. `/healthz` reports its
+  `data_as_of` and generation time.
 
 Intentionally not protected: delays are measured at a vehicle's next stop, not at
 the transfer stop; the connecting vehicle's own lateness is ignored, so transfer

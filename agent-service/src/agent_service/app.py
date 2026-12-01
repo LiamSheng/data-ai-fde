@@ -37,10 +37,9 @@ from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from agent_service import agent_loop, replies
+from agent_service import agent_loop, delay_snapshot, replies
 from agent_service.agent_loop import ToolFinished, ToolStarted
 from agent_service.config import Settings
-from agent_service.delay_snapshot import DelaySnapshot
 from agent_service.llm import (
     FallbackChat,
     LLMStreamInterrupted,
@@ -89,10 +88,15 @@ def create_app(router=None, chat=None, tools=None) -> FastAPI:
         if not logging.getLogger().handlers:
             logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
         settings = Settings.from_env()  # fails startup on a missing key (M1)
-        # A missing or malformed snapshot stops startup too (delay_snapshot.py).
-        snapshot = DelaySnapshot.load(settings.delay_snapshot_path)
-        log.info("delay snapshot loaded: data_as_of %s", snapshot.data_as_of)
         async with httpx.AsyncClient() as client:
+            # A missing or malformed snapshot stops startup too (delay_snapshot.py).
+            snapshot = await delay_snapshot.fetch(settings.delay_snapshot_path, client)
+            log.info(
+                "delay snapshot loaded from %s: data_as_of %s, generated %s",
+                settings.delay_snapshot_path,
+                snapshot.data_as_of,
+                snapshot.generated_at_utc,
+            )
             app.state.router = ScopeRouter(settings, client)
             app.state.chat = FallbackChat.from_settings(settings)
             app.state.tools = Tools(snapshot, RoutesClient(client, settings.google_maps_api_key))
@@ -102,7 +106,16 @@ def create_app(router=None, chat=None, tools=None) -> FastAPI:
 
     @app.get("/healthz")
     async def healthz():
-        return {"status": "ok"}
+        # How old the data behind the answers is, without reading the logs.
+        tools = getattr(app.state, "tools", None)
+        snapshot = getattr(tools, "snapshot", None)
+        if snapshot is None:
+            return {"status": "ok"}
+        return {
+            "status": "ok",
+            "data_as_of": snapshot.data_as_of,
+            "snapshot_generated_at_utc": snapshot.generated_at_utc,
+        }
 
     @app.post("/api/chat")
     async def chat_endpoint(body: ChatRequest):

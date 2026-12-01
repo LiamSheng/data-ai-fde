@@ -77,4 +77,4 @@ resources:
             base_parameters:
               catalog: ${var.catalog}
               gold_schema: ${var.schema_prefix}_gold
-              snapshot_path: /Volumes/${var.catalog}/${var.schema_prefix}_gold/agent/delay_snapshot.json
+              snapshot_path: /Volumes/${var.catalog}/${var.schema_prefix}_gold/agent_export/delay_snapshot.json

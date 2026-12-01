@@ -7,6 +7,7 @@ Google's terms limit storing its content.
 
 import json
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -55,6 +56,12 @@ def snapshot(rows=None, day_types=None):
             "delays": rows,
         }
     )
+
+
+CONTRACT_EXAMPLE = (
+    Path(__file__).resolve().parents[2]
+    / "data-platform/contracts/agent-delay-snapshot/examples/minimal.json"
+)
 
 
 def utc(local):
@@ -195,8 +202,6 @@ def test_a_snapshot_that_breaks_the_contract_refuses_to_load(tmp_path):
 def test_the_producer_s_contract_example_loads():
     """The consumer side of contracts/agent-delay-snapshot: the example Databricks
     tests its output against is one this reader accepts."""
-    from pathlib import Path
-
     example = (
         Path(__file__).resolve().parents[2]
         / "data-platform/contracts/agent-delay-snapshot/examples/minimal.json"
@@ -224,3 +229,44 @@ def test_routes_are_numbered_and_their_geometry_stays_out_of_the_model_s_copy():
             }
         ]
     }
+
+
+async def test_a_gs_snapshot_is_downloaded_with_a_bearer_token_and_checked():
+    import httpx
+
+    from agent_service.delay_snapshot import fetch
+
+    example = CONTRACT_EXAMPLE.read_text()
+    seen = []
+
+    def gcs(request):
+        seen.append(request)
+        return httpx.Response(200, text=example, headers={"content-type": "application/json"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(gcs))
+    source = "gs://transit-agent-snapshot-26/volume/delay_snapshot.json"
+    snapshot = await fetch(source, client, token=lambda: "tok")
+    (request,) = seen
+    # The object name's "/" must travel encoded, or GCS reads it as a path.
+    assert request.url.raw_path.split(b"?")[0] == (
+        b"/storage/v1/b/transit-agent-snapshot-26/o/volume%2Fdelay_snapshot.json"
+    )
+    assert request.url.params["alt"] == "media"
+    assert request.headers["Authorization"] == "Bearer tok"
+    assert snapshot.data_as_of == "2026-11-25"
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "match"),
+    [(403, "{}", "HTTP 403"), (200, '{"schema_version": 2}', "schema_version")],
+)
+async def test_a_snapshot_that_cannot_be_downloaded_or_read_stops_startup(status, body, match):
+    import httpx
+
+    from agent_service.delay_snapshot import fetch
+
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(status, text=body))
+    )
+    with pytest.raises(SnapshotError, match=match):
+        await fetch("gs://b/o.json", client, token=lambda: "tok")

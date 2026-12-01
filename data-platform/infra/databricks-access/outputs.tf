@@ -14,3 +14,7 @@ output "landing_url" {
 output "landing_region" {
   value = data.google_storage_bucket.landing.location
 }
+
+output "agent_snapshot_external_location" {
+  value = databricks_external_location.agent_snapshot.name
+}
