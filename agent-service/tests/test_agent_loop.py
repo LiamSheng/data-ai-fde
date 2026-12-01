@@ -76,3 +76,11 @@ async def test_text_before_a_tool_call_is_streamed_and_kept_in_the_history():
     events, messages = await run(chat, FakeSession())
     assert events[0] == TextDelta("Let me look.")
     assert messages[1]["content"] == "Let me look."
+
+
+async def test_text_from_two_turns_is_two_paragraphs_not_one_run_on_word():
+    chat = ScriptedChat([[TextDelta("Looking that up."), CALL], [TextDelta("Take the 99.")]])
+    events, messages = await run(chat, FakeSession())
+    text = "".join(e.text for e in events if isinstance(e, TextDelta))
+    assert text == "Looking that up.\n\nTake the 99."
+    assert messages[1]["content"] == "Looking that up."  # the history keeps each turn's own text

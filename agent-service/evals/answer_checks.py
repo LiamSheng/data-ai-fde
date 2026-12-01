@@ -28,7 +28,7 @@ _EVIDENCE = re.compile(re.escape(EVIDENCE_OPEN) + r"(.*?)" + re.escape(EVIDENCE_
 # Minute-valued and share-valued fields of plan_trip's result: the figures that
 # carry a unit, and the delay-history ones that must be marked as evidence.
 DELAY_MINUTES = ("typical_delay_min", "one_in_ten_trips_late_by_min")
-OTHER_MINUTES = ("slack_min", "tightest_transfer_slack_min", "duration_min")
+OTHER_MINUTES = ("slack_min", "tightest_transfer_slack_min", "duration_min", "fastest_by_min")
 SHARES = ("share_of_observations_5min_late",)
 
 
@@ -74,6 +74,7 @@ def facts(tool_results: list[str]) -> dict:
     return {
         "delay_minutes": delay_min,
         "minutes": delay_min | other_min,
+        "other_minutes": other_min,
         "percents": percents,
         "numbers": numbers,
         "times": times,
@@ -133,7 +134,9 @@ def check_evidence(answer: str, f: dict, lang: str, data_as_of: str | None) -> l
     outside = _EVIDENCE.sub(" ", answer)
     for match in _MINUTES.finditer(_strip_times_and_dates(outside)):
         value = float(match.group(1))
-        if value in f["delay_minutes"] and value not in f["minutes"] - f["delay_minutes"]:
+        # A value that is also a slack or duration may be that, and is not flagged:
+        # the 2026-12-01 run flagged "9 minutes of slack" because a p90 was 9.0 too.
+        if value in f["delay_minutes"] and not _close(value, f["other_minutes"]):
             problems.append(f"delay figure {match.group(0)!r} outside the evidence markers")
     for match in _PERCENT.finditer(outside):
         problems.append(f"share {match.group(0)!r} outside the evidence markers")

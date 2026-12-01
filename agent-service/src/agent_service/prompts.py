@@ -33,13 +33,13 @@ _ATTRIBUTION = {
 }
 
 _LANGUAGE = {
-    "zh": "Answer in Simplified Chinese, whatever language later messages use.",
-    "en": "Answer in English, whatever language later messages use.",
+    "zh": "Answer in Simplified Chinese, even if earlier messages use another language.",
+    "en": "Answer in English, even if earlier messages use another language.",
 }
 
 
 def system_prompt(lang: str, now_local: datetime) -> str:
-    """The prompt with the reply language (replies.conversation_language) and the
+    """The prompt with the reply language (replies.language of the current message) and the
     current Metro Vancouver time, which the model needs to turn "tomorrow at 8"
     into plan_trip's depart_at."""
     return SYSTEM_PROMPT.format(
@@ -73,7 +73,9 @@ Using the result:
   slack in minutes against how late the arriving line often runs). "low": you
   may say the connection is comfortable. "unknown": say nothing about it.
 - To compare routes (fastest, fewest transfers, most room to make a connection)
-  use only the "comparison" field and each route's tightest_transfer_slack_min.
+  use only the "comparison" field (fastest_by_min: how many minutes faster the
+  fastest route is) and each route's tightest_transfer_slack_min. Never compute
+  a difference or total yourself.
   If a comparison is null, do not rank the routes on it.
 - If the result has partial_match, say which place you took it to be.
 - These are historical statistics, not live arrivals. Never call them live, and

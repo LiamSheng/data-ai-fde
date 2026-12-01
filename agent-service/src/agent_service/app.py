@@ -132,8 +132,8 @@ def create_app(router=None, chat=None, tools=None) -> FastAPI:
 async def answer(router, chat, tools, body: ChatRequest) -> AsyncIterator[str]:
     request_id = uuid.uuid4().hex
     started = time.monotonic()
-    first = next((t.content for t in body.history if t.role == "user"), body.message)
-    lang = replies.conversation_language(first)
+    # [2026-12-01] The reply follows the language of this message, not the first one.
+    lang = replies.language(body.message)
     summary: dict = {"request_id": request_id, "lang": lang}
     reason = "error"
     try:

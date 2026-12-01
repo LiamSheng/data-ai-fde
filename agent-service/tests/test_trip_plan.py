@@ -285,4 +285,5 @@ def test_route_comparisons_are_made_in_code():
     assert second.tightest_transfer_slack_min == 9.0
     assert result.comparison["most_transfer_slack"] == 2
     assert result.comparison["fewest_transfers"] is None  # a tie is no winner
+    assert result.comparison["fastest"] is None and result.comparison["fastest_by_min"] is None
     assert build_result(tight, snapshot()).comparison is None  # one route, nothing to compare

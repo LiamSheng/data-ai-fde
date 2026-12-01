@@ -47,12 +47,20 @@ async def run(
     """Stream one answer. `messages` is extended in place with each turn's
     assistant message and tool results."""
     input_tokens = output_tokens = 0
+    shown = ""  # the text streamed so far, across turns
     for step in range(MAX_STEPS + 1):
         offer_tools = step < MAX_STEPS
         text, calls = [], []
         async for event in chat.stream(messages, list(schemas) if offer_tools else None):
             if isinstance(event, TextDelta):
+                # Turns stream into one answer: a turn's first text after an earlier
+                # turn's text starts a new paragraph ("...for that trip.I couldn't",
+                # 2026-12-01).
+                if not text and shown and not shown[-1].isspace():
+                    yield TextDelta("\n\n")
+                    shown += "\n\n"
                 text.append(event.text)
+                shown += event.text
                 yield event
             elif isinstance(event, ToolCall):
                 calls.append(event)

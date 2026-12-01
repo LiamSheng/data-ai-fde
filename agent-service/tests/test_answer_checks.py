@@ -65,6 +65,13 @@ def test_delay_figures_outside_the_markers_or_without_attribution_fail():
     assert checks.check_evidence(unattributed, f, "en", "2026-11-30")
 
 
+def test_a_slack_equal_to_a_delay_figure_is_not_taken_for_one():
+    """two_transfers: route 2's slack is 9.0 and the 049's p90 is 9.0 too."""
+    f = facts("two_transfers")
+    assert checks.check_evidence("Route 2 leaves 9 minutes at Metrotown.", f, "en", None) == []
+    assert checks.check_evidence("The 049 is usually 2.5 minutes late.", f, "en", None)
+
+
 def test_the_wrong_roomiest_route_fails_the_winner_check():
     f = facts("two_transfers")
     right = "Route 2 gives you the most time to transfer: 9 minutes at Metrotown."

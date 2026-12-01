@@ -307,10 +307,14 @@ def compare(routes: list[Route]) -> dict[str, int | None] | None:
     last; a direct route has no connection to miss and is told apart by transfers."""
     if len(routes) < 2:
         return None
+    durations = {r.number: r.duration_min for r in routes if r.duration_min is not None}
+    fastest = _unique_best({n: -d for n, d in durations.items()})
+    # How much faster than the next route, so "about 20 minutes faster" is quoted,
+    # not computed by the model (2026-12-01 eval: right arithmetic, broken rule).
+    others = [d for n, d in durations.items() if n != fastest]
     return {
-        "fastest": _unique_best(
-            {r.number: -r.duration_min for r in routes if r.duration_min is not None}
-        ),
+        "fastest": fastest,
+        "fastest_by_min": None if fastest is None else min(others) - durations[fastest],
         "fewest_transfers": _unique_best({r.number: -r.transfers for r in routes}),
         "most_transfer_slack": _unique_best(
             {

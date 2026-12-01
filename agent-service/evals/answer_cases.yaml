@@ -54,3 +54,22 @@ cases:
     fixture: destination_not_found
     lang: en
     expect_status: place_not_found
+
+  # 2026-12-01: the reply follows the current message's language, whatever came before.
+  - id: switch-to-en
+    history:
+      - {role: user, content: 99 路平时晚点吗？}
+      - {role: assistant, content: 你想从哪里出发，到哪里去？}
+    message: How do I get from Commercial-Broadway to UBC?
+    fixture: direct_99
+    lang: en
+    expect_status: ok
+
+  - id: switch-to-zh
+    history:
+      - {role: user, content: Is the 99 usually late?}
+      - {role: assistant, content: Where are you travelling from and to?}
+    message: 从 Commercial-Broadway 怎么去 UBC？
+    fixture: direct_99
+    lang: zh
+    expect_status: ok

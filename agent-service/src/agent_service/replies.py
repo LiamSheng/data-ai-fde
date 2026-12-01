@@ -1,10 +1,17 @@
 """What the assistant says without the LLM, and in which language.
 
 Product rules: the UI is English; the assistant is called "Transit", never by
-the agency's name; [2026-11-27] it answers in Chinese only when the user's
-*first* message of the conversation is Chinese, otherwise in English, for the
-whole conversation. The language is a computable rule, so code decides it and
-tells the model, rather than leaving it to the model.
+the agency's name; [2026-12-01] it answers in the language of the user's
+current message, even when the conversation switched languages (it was the
+first message's language until then: an English question in a conversation
+begun in Chinese got a Chinese answer). The language is a computable rule, so
+code decides it and tells the model, rather than leaving it to the model.
+
+Intentionally not protected: any Chinese character makes a message Chinese, so
+an English sentence naming a place in Chinese gets a Chinese answer. Place names
+here are almost always English, and a Chinese sentence naming them must stay
+Chinese, which a share-of-characters rule would get wrong ("从 Commercial-Broadway
+怎么去 UBC"). Change it if users write English with Chinese place names.
 """
 
 import re
@@ -15,11 +22,6 @@ _CJK = re.compile(r"[㐀-䶿一-鿿豈-﫿]")
 def language(message: str) -> str:
     """'zh' when the message contains Chinese characters, else 'en'."""
     return "zh" if _CJK.search(message) else "en"
-
-
-def conversation_language(first_user_message: str) -> str:
-    """The conversation's language, fixed by its first user message."""
-    return language(first_user_message)
 
 
 OUT_OF_SCOPE = {
