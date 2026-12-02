@@ -36,6 +36,8 @@ class ToolFinished:
     display: dict | None = None
     # The arguments as the tool read them, for the log and the debug drawer.
     args: dict | None = None
+    # The route cards the page shows in place of the model restating the routes.
+    cards: dict | None = None
 
 
 LoopEvent = ProviderSelected | TextDelta | Usage | ToolStarted | ToolFinished
@@ -89,7 +91,13 @@ async def run(
             yield ToolStarted(call.id, call.name)
             outcome = await session.execute(call.name, call.arguments)
             yield ToolFinished(
-                call.id, call.name, outcome.status, outcome.ms, outcome.display, outcome.args
+                call.id,
+                call.name,
+                outcome.status,
+                outcome.ms,
+                outcome.display,
+                outcome.args,
+                outcome.cards,
             )
             messages.append({"role": "tool", "tool_call_id": call.id, "content": outcome.content})
     # Token use summed over every turn: the cost of the answer, not of its last turn.

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
+from agent_service import cards
 from agent_service.delay_snapshot import DelaySnapshot
 from agent_service.routes_client import RoutesClient, RoutesError
 from agent_service.trip_plan import VANCOUVER, build_result, map_display
@@ -63,6 +64,8 @@ class ToolOutcome:
     ms: int = 0
     # For the page, never the model: plan_trip's route geometry for the map.
     display: dict | None = None
+    # For the page, never the model: the route cards, and their text for the history.
+    cards: dict | None = None
     # For the log and the debug drawer: the arguments as read, and how Google read
     # the places. None when the call never got that far (bad arguments, no budget).
     args: dict | None = None
@@ -175,8 +178,9 @@ class Tools:
     def now(self) -> datetime:
         return self.clock() if self.clock else datetime.now(VANCOUVER)
 
-    def new_request(self) -> "ToolSession":
-        return ToolSession(self, dict(self.budgets))
+    def new_request(self, lang: str = "en") -> "ToolSession":
+        """lang is the reply language, for the route cards the tools render."""
+        return ToolSession(self, dict(self.budgets), lang)
 
 
 @dataclass
@@ -185,6 +189,7 @@ class ToolSession:
 
     tools: Tools
     remaining: dict[str, int]
+    lang: str = "en"
 
     async def execute(self, name: str, arguments: str) -> ToolOutcome:
         started = time.monotonic()
@@ -235,13 +240,19 @@ class ToolSession:
             )
             return _with(outcome, {**outcome_args, "places": places})
         result = build_result(google, self.tools.snapshot)
-        payload = result.model_dump(exclude_none=True)
-        payload["depart_at_local"] = depart.strftime("%Y-%m-%dT%H:%M")
+        # [2026-12-02] The model reads a view with no figures in it; the figures go to
+        # the user as code-written route cards (cards.py).
+        payload = cards.model_view(result)
         # A partial match is Google guessing: the model should say how it read the place.
         guessed = [end for end, place in places.items() if place.get("partial_match")]
         if guessed:
             payload["partial_match"] = guessed
-        outcome = ToolOutcome(result.status, _json(payload), display=map_display(result))
+        outcome = ToolOutcome(
+            result.status,
+            _json(payload),
+            display=map_display(result),
+            cards=cards.cards(result, self.lang),
+        )
         return _with(outcome, {**outcome_args, "places": places})
 
 

@@ -40,11 +40,13 @@ sys.path.insert(0, str(HERE))
 import answer_checks as checks  # noqa: E402
 from answer_fixtures import FIXTURES, NOW, snapshot  # noqa: E402
 
+from agent_service import cards  # noqa: E402
 from agent_service.app import create_app  # noqa: E402
 from agent_service.config import Settings  # noqa: E402
 from agent_service.llm import FallbackChat  # noqa: E402
 from agent_service.router import RouterDecision  # noqa: E402
 from agent_service.tools import Tools, ToolSession  # noqa: E402
+from agent_service.trip_plan import build_result  # noqa: E402
 
 
 class RecordingChat:
@@ -81,6 +83,17 @@ def prompt_hash(requests: list[dict]) -> str | None:
     return None
 
 
+def previous_turn(follow_up_of: dict, lang: str) -> list[dict]:
+    """A prior turn as the chat client would send it: the question, then the answer
+    with the route cards' history text appended (cards.history_text)."""
+    result = build_result(FIXTURES[follow_up_of["fixture"]](), snapshot())
+    answer = f"{follow_up_of['answer']}\n\n{cards.history_text(result, lang)}"
+    return [
+        {"role": "user", "content": follow_up_of["message"]},
+        {"role": "assistant", "content": answer},
+    ]
+
+
 class InScope:
     async def classify(self, message):
         return RouterDecision(in_scope=True, latency_s=0.0, p_in_scope=1.0, choice="eval")
@@ -109,8 +122,8 @@ class RecordingTools(Tools):
         super().__init__(*args, **kwargs)
         self.seen = []
 
-    def new_request(self):
-        return RecordingSession(self, dict(self.budgets))
+    def new_request(self, lang="en"):
+        return RecordingSession(self, dict(self.budgets), lang)
 
 
 def parse_sse(text: str) -> list[tuple[str, dict]]:
@@ -126,7 +139,10 @@ async def run_case(inner_chat, case: dict) -> dict:
     routes = FixtureRoutes(FIXTURES[case["fixture"]]())
     tools = RecordingTools(snapshot(), routes, clock=lambda: NOW)
     app = create_app(router=InScope(), chat=chat, tools=tools)
-    body = {"message": case["message"], "history": case.get("history", [])}
+    history = case.get("history", [])
+    if case.get("follow_up_of"):
+        history = previous_turn(case["follow_up_of"], case["lang"])
+    body = {"message": case["message"], "history": history}
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://eval") as client:
@@ -135,6 +151,8 @@ async def run_case(inner_chat, case: dict) -> dict:
     answer = "".join(d["text"] for name, d in events if name == "delta")
     errors = [d for name, d in events if name == "error"]
     return {
+        "history": history,
+        "cards": [d for name, d in events if name == "cards"],
         "answer": answer,
         "errors": errors,
         "tool_results": tools.seen,
@@ -148,20 +166,21 @@ async def run_case(inner_chat, case: dict) -> dict:
 def grade(case: dict, run: dict) -> dict[str, list[str]]:
     answer, results = run["answer"], [t["content"] for t in run["tool_results"]]
     f = checks.facts(results)
-    data_as_of = next(
-        (json.loads(c).get("data_as_of") for c in results if '"data_as_of"' in c), None
-    )
-    user_text = " ".join([case["message"], *(t["content"] for t in case.get("history", []))])
+    user_text = " ".join([case["message"], *(t["content"] for t in run["history"])])
     statuses = [t["status"] for t in run["tool_results"]]
+    expect_tool = case["expect_status"] != "none"
+    tool_problems = [] if case["expect_status"] in statuses else [f"tool statuses {statuses}"]
+    if not expect_tool:
+        tool_problems = []  # a follow-up may search again; it need not
     graded = {
         "ran": [str(e) for e in run["errors"]] + ([] if answer else ["empty answer"]),
-        "tool": [] if case["expect_status"] in statuses else [f"tool statuses {statuses}"],
+        "tool": tool_problems,
+        # Cards whenever routes came back: what the user reads instead of the model.
+        "cards": [] if ("ok" in statuses) == bool(run["cards"]) else ["cards missing or stray"],
         "figures": checks.check_figures(answer, f, user_text),
-        "evidence": checks.check_evidence(answer, f, case["lang"], data_as_of),
-        "numbering": checks.check_numbering(answer, f),
         "language": checks.check_language(answer, case["lang"]),
         "plain_text": checks.check_plain_text(answer),
-        "risk": checks.check_risk_wording(answer, results),
+        "risk": checks.check_risk_wording(answer, f),
     }
     if case.get("expect_destination"):
         # What the model passed, before the service adds the region.
@@ -169,12 +188,10 @@ def grade(case: dict, run: dict) -> dict[str, list[str]]:
         wanted = case["expect_destination"].lower()
         graded["place"] = [] if any(wanted in d.lower() for d in sent) else [f"sent {sent}"]
     if case.get("winner"):
-        comparison = (
-            next((json.loads(c).get("comparison") for c in results if '"comparison"' in c), None)
-            or {}
-        )
-        winner = comparison.get(case["winner"])
-        graded["winner"] = checks.check_named_winner(answer, winner)
+        graded["winner"] = checks.check_named_winner(answer, f["comparison"].get(case["winner"]))
+    if case.get("expect_mentions"):
+        wanted = case["expect_mentions"]
+        graded["mentions"] = [] if wanted.lower() in answer.lower() else [f"no {wanted!r}"]
     return graded
 
 

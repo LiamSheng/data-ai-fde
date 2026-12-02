@@ -7,6 +7,9 @@ Event order for one request:
   provider  {name, model, skipped}            when the LLM is called; once per model turn
   tool      {phase, id, name[, status, ms, args]}   "start" then "end"; args as the tool read them
   map       {routes: [{number, steps}]}       after a plan_trip end with geometry; page only
+  cards     {routes: [card], history}         after a plan_trip end with routes; page only.
+            Code-written route cards (cards.py); `history` is the text the client
+            appends to this answer in the next request's history.
   delta     {text}                            repeated
   usage     {input_tokens, output_tokens}     when the provider reports it
   error     {code}                            on failure, then done
@@ -194,7 +197,7 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
         return
 
     history = [turn.model_dump() for turn in body.history][-MAX_HISTORY_MESSAGES:]
-    session = tools.new_request() if tools is not None else None
+    session = tools.new_request(lang) if tools is not None else None
     schemas = tools.schemas if tools is not None else []
     messages = [
         {
@@ -227,6 +230,8 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
                 )
                 if event.display is not None:
                     yield sse("map", event.display)
+                if event.cards is not None:
+                    yield sse("cards", event.cards)
             elif isinstance(event, ProviderSelected):
                 summary["provider"] = event.name
                 yield sse(

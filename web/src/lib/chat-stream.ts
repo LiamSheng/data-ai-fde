@@ -1,8 +1,8 @@
 /**
  * The chat's pure logic: reading agent-service's server-sent events and folding them into one
  * assistant turn. No DOM and no network here (chat-client.ts wires those), so it is tested on its own.
- * Event contract: agent-service/src/agent_service/app.py (meta, router, provider, tool, map, delta, usage, error,
- * done). `map` is not folded into the turn: chat-client.ts hands it to the map panel as it arrives.
+ * Event contract: agent-service/src/agent_service/app.py (meta, router, provider, tool, map, cards, delta, usage,
+ * error, done). `map` is not folded into the turn: chat-client.ts hands it to the map panel as it arrives.
  */
 
 export interface StreamEvent { event: string; data: Record<string, unknown> }
@@ -58,8 +58,24 @@ export function describeArgs(args: unknown): string | null {
   return `${a.origin} → ${a.destination} · ${when}`;
 }
 
+/** One route card, written by the service (agent-service cards.py); the page only lays it out. */
+export interface RouteCard {
+  number: number;
+  title: string;
+  tags: string[];
+  summary: string;
+  legs: { mode: string; line: string; towards: string | null;
+    board: { stop: string; time: string }; alight: { stop: string; time: string } }[];
+  transfers: string[];
+  evidence: { source: string; lines: string[] } | null;
+}
+
+/** The `cards` event: the cards, and the text that stands for them in the next request's history. */
+export interface CardsInfo { routes: RouteCard[]; history: string }
+
 export interface AssistantTurn {
   text: string;
+  cards: CardsInfo | null;
   /** Set once `done` arrives: answered, out_of_scope or error. */
   reason: string | null;
   error: { code: string; message: string } | null;
@@ -71,7 +87,10 @@ export interface AssistantTurn {
 }
 
 export function emptyTurn(): AssistantTurn {
-  return { text: '', reason: null, error: null, requestId: null, router: null, provider: null, usage: null, tools: [] };
+  return {
+    text: '', cards: null, reason: null, error: null, requestId: null, router: null, provider: null, usage: null,
+    tools: [],
+  };
 }
 
 function applyTool(tools: ToolInfo[], data: Record<string, unknown>): ToolInfo[] {
@@ -87,7 +106,7 @@ const TOOL_LABELS: Record<string, string> = { plan_trip: 'Finding routes…' };
  * text streams or the turn ends. Labels follow the server's events, never a guess about progress.
  */
 export function statusLine(turn: AssistantTurn): string | null {
-  if (turn.text || turn.reason !== null || turn.error) return null;
+  if (turn.text || turn.cards || turn.reason !== null || turn.error) return null;
   const running = turn.tools.findLast((t) => t.status === null);
   return running ? (TOOL_LABELS[running.name] ?? 'Working…') : 'Thinking…';
 }
@@ -99,6 +118,7 @@ export function applyEvent(turn: AssistantTurn, { event, data }: StreamEvent): A
     case 'router': return { ...turn, router: data as unknown as RouterInfo };
     case 'provider': return { ...turn, provider: data as unknown as ProviderInfo };
     case 'tool': return { ...turn, tools: applyTool(turn.tools, data) };
+    case 'cards': return { ...turn, cards: data as unknown as CardsInfo };
     case 'delta': return { ...turn, text: turn.text + String(data.text ?? '') };
     case 'usage': return { ...turn, usage: data as unknown as UsageInfo };
     case 'error': return { ...turn, error: { code: String(data.code), message: String(data.message ?? '') } };
@@ -108,44 +128,27 @@ export function applyEvent(turn: AssistantTurn, { event, data }: StreamEvent): A
 }
 
 /**
- * Evidence markers [2026-11-30]: the system prompt asks the model to wrap what it takes from the delay
- * snapshot in ⟦ ⟧ (agent-service prompts.py, EVIDENCE_OPEN/CLOSE). They are rare in ordinary text.
+ * The answer as plain text. The chat shows plain text, so Markdown the model emits despite the prompt is
+ * stripped rather than printed (M5: the prompt only asks): bold and italic asterisks or underscores,
+ * heading hashes, backticks. [2026-12-02] The evidence markers are gone: evidence is on the route cards.
  */
-export const EVIDENCE_OPEN = '\u27e6';
-export const EVIDENCE_CLOSE = '\u27e7';
-
-export interface Segment { text: string; evidence: boolean }
-
-/**
- * The answer as plain and evidence segments, markers removed. Works on a half-streamed answer: an open
- * marker without its close marks the rest as evidence until the close arrives; a stray close is dropped.
- * The chat shows plain text, so Markdown the model emits despite the prompt is stripped rather than
- * printed (M5: the prompt only asks): bold and italic asterisks or underscores, heading hashes,
- * backticks.
- */
-export function segments(text: string): Segment[] {
-  const clean = text
+export function plainText(text: string): string {
+  return text
     .replace(/\*\*|__/g, '')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/`/g, '');
-  const out: Segment[] = [];
-  let evidence = false;
-  let current = '';
-  const push = () => {
-    if (current) out.push({ text: current, evidence });
-    current = '';
-  };
-  for (const char of clean) {
-    if (char === EVIDENCE_OPEN && !evidence) { push(); evidence = true; }
-    else if (char === EVIDENCE_CLOSE) { if (evidence) { push(); evidence = false; } }
-    else if (char === EVIDENCE_OPEN) { /* nested open: ignore */ }
-    else current += char;
-  }
-  push();
-  return out;
 }
 
 export interface HistoryTurn { role: 'user' | 'assistant'; content: string }
+
+/**
+ * What this answer contributes to the next request's history: the model's text, then the cards' history
+ * text (lines and stations by route number), so a follow-up like "where do I change on route 2" has the
+ * facts. The service writes that text; the page only appends it.
+ */
+export function historyContent(turn: AssistantTurn): string {
+  return turn.cards ? `${turn.text}\n\n${turn.cards.history}`.trim() : turn.text;
+}
 
 /** The newest `max` messages; the server cuts to the same number (MAX_HISTORY_MESSAGES). */
 export function recentHistory(turns: HistoryTurn[], max = 10): HistoryTurn[] {

@@ -1,4 +1,5 @@
-# Answer eval cases [2026-12-01]. Each case runs the real agent loop and LLM with
+# Answer eval cases [2026-12-01; card mode 2026-12-02: the model recommends,
+# the cards carry the routes, so cases check what the model still writes]. Each case runs the real agent loop and LLM with
 # plan_trip answered from a fixture (answer_fixtures.py), so every figure the
 # answer may quote is known. `lang` is the reply language the rule expects.
 # `winner`: a comparison field the answer must agree with (heuristic check).
@@ -82,3 +83,26 @@ cases:
     lang: en
     expect_status: ok
     expect_destination: Waterfront Station
+
+  # 2026-12-02: a follow-up answered from the previous answer's route-card history.
+  - id: follow-up-zh
+    follow_up_of:
+      fixture: two_transfers
+      message: 从 Waterfront 到 Kerrisdale 怎么走？
+      answer: 想换乘从容选路线 2，赶时间选路线 1。
+    message: 路线 2 在哪里换乘？
+    fixture: two_transfers
+    lang: zh
+    expect_status: none
+    expect_mentions: Metrotown
+
+  - id: follow-up-en
+    follow_up_of:
+      fixture: two_transfers
+      message: How do I get from Waterfront to Kerrisdale?
+      answer: Take route 2 for an easier transfer, or route 1 if you are in a hurry.
+    message: Where do I change on route 2?
+    fixture: two_transfers
+    lang: en
+    expect_status: none
+    expect_mentions: Metrotown
