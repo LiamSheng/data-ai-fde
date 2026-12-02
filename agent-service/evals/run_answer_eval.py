@@ -61,13 +61,14 @@ class RecordingChat:
 
 
 def code_version() -> dict:
-    """The commit the eval ran at, and whether agent-service had uncommitted changes."""
+    """The commit the eval ran at, and whether tracked agent-service files had changes."""
 
     def git(*args):
         result = subprocess.run(["git", *args], cwd=HERE, capture_output=True, text=True)
         return result.stdout.strip() if result.returncode == 0 else None
 
-    status = git("status", "--porcelain", "--", str(HERE.parent))
+    # Tracked files only: untracked scratch (probes/) does not change what ran.
+    status = git("status", "--porcelain", "--untracked-files=no", "--", str(HERE.parent))
     return {"commit": git("rev-parse", "HEAD"), "dirty": None if status is None else bool(status)}
 
 
