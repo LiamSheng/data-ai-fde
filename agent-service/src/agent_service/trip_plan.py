@@ -48,10 +48,13 @@ class Stop(BaseModel):
 class Delay(BaseModel):
     status: DelayStatus
     window: str | None = None
-    # Only with status "ok"; None otherwise, never 0.
-    median_min: float | None = None
-    p90_min: float | None = None
-    late_share: float | None = None
+    # Only with status "ok"; None otherwise, never 0. [2026-12-01] Named for what they
+    # say, not for the statistic: the model read "p90_min" and "late_share" as one
+    # figure and garbled both (finding b, 2026-11-30). The field name is the only
+    # documentation the model reads at the moment it uses the number (M5).
+    typical_delay_min: float | None = None  # median
+    one_in_ten_trips_late_by_min: float | None = None  # p90: 1 in 10 is this late or more
+    share_of_observations_5min_late: float | None = None  # 0-1, of samples, not of trips
     trips: int | None = None
     service_dates: int | None = None
     first_date: str | None = None
@@ -71,6 +74,7 @@ class Leg(BaseModel):
 
 class TransferRisk(BaseModel):
     at: str
+    # Minutes between arriving and the next departure, after the walk.
     slack_min: float | None
     risk: Risk
     basis_leg: int
@@ -85,6 +89,10 @@ class Route(BaseModel):
     transfers: int
     legs: list[Leg]
     transfer_risks: list[TransferRisk]
+    # The tightest connection of the route, so "which route has more room" is read off
+    # one field, never computed by the model (finding b). None without transfers or
+    # when any slack is unknown.
+    tightest_transfer_slack_min: float | None = None
     # Each step's encoded polyline, for the map only: excluded from the model's copy,
     # where it would cost tokens and context and add nothing it can use (M4).
     shape: list[dict] = Field(default_factory=list, exclude=True)
@@ -94,6 +102,9 @@ class TripResult(BaseModel):
     status: Literal["ok", "no_routes", "out_of_area"]
     data_as_of: str
     routes: list[Route]
+    # Comparisons made here, not by the model: the route numbers that win, or None
+    # when there is nothing to compare (fewer than two routes, or unknown slack).
+    comparison: dict[str, int | None] | None = None
 
 
 def _text(value: object) -> str | None:
@@ -149,9 +160,9 @@ def leg_delay(snapshot: DelaySnapshot, line: str | None, when: datetime) -> Dela
     return Delay(
         status="ok",
         window=window,
-        median_min=round(row.median_delay_seconds / 60, 1),
-        p90_min=round(row.p90_delay_seconds / 60, 1),
-        late_share=round(row.late_sample_share, 2),
+        typical_delay_min=round(row.median_delay_seconds / 60, 1),
+        one_in_ten_trips_late_by_min=round(row.p90_delay_seconds / 60, 1),
+        share_of_observations_5min_late=round(row.late_sample_share, 2),
         trips=row.trip_count,
         service_dates=row.service_date_count,
         first_date=row.first_service_date,
@@ -231,6 +242,8 @@ def _route(google_route: dict, snapshot: DelaySnapshot) -> Route | None:
             )
         previous = (index, arrives, key, legs[-1].alight.stop)
     duration = _seconds(google_route.get("duration"))
+    slacks = [r.slack_min for r in risks]
+    tightest = min(slacks) if slacks and all(x is not None for x in slacks) else None
     shape = []
     for step in steps:
         encoded = step.get("polyline", {}).get("encodedPolyline")
@@ -250,6 +263,7 @@ def _route(google_route: dict, snapshot: DelaySnapshot) -> Route | None:
         transfers=len(legs) - 1,
         legs=legs,
         transfer_risks=risks,
+        tightest_transfer_slack_min=tightest,
         shape=shape,
     )
 
@@ -273,7 +287,43 @@ def build_result(google: dict, snapshot: DelaySnapshot) -> TripResult:
     kept = routes[:MAX_ROUTES]
     for number, route in enumerate(kept, 1):
         route.number = number
-    return TripResult(status="ok", data_as_of=snapshot.data_as_of, routes=kept)
+    return TripResult(
+        status="ok", data_as_of=snapshot.data_as_of, routes=kept, comparison=compare(kept)
+    )
+
+
+def _unique_best(scores: dict[int, float]) -> int | None:
+    """The route number with the best score, None for a tie or fewer than two."""
+    if len(scores) < 2:
+        return None
+    best = max(scores.values())
+    winners = [n for n, v in scores.items() if v == best]
+    return winners[0] if len(winners) == 1 else None
+
+
+def compare(routes: list[Route]) -> dict[str, int | None] | None:
+    """Which route is fastest, has fewest transfers, and has the most room at its
+    tightest connection. Only routes with transfers and known slack compete for the
+    last; a direct route has no connection to miss and is told apart by transfers."""
+    if len(routes) < 2:
+        return None
+    durations = {r.number: r.duration_min for r in routes if r.duration_min is not None}
+    fastest = _unique_best({n: -d for n, d in durations.items()})
+    # How much faster than the next route, so "about 20 minutes faster" is quoted,
+    # not computed by the model (2026-12-01 eval: right arithmetic, broken rule).
+    others = [d for n, d in durations.items() if n != fastest]
+    return {
+        "fastest": fastest,
+        "fastest_by_min": None if fastest is None else min(others) - durations[fastest],
+        "fewest_transfers": _unique_best({r.number: -r.transfers for r in routes}),
+        "most_transfer_slack": _unique_best(
+            {
+                r.number: r.tightest_transfer_slack_min
+                for r in routes
+                if r.tightest_transfer_slack_min is not None
+            }
+        ),
+    }
 
 
 def map_display(result: TripResult) -> dict | None:

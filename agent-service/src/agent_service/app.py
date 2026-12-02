@@ -5,7 +5,7 @@ Event order for one request:
   router    {in_scope, p_in_scope, choice, source, latency_ms, error}
             source "decision", or "unavailable" (then in_scope is null and error set)
   provider  {name, model, skipped}            when the LLM is called; once per model turn
-  tool      {phase, id, name[, status, ms]}   phase "start" then "end", per tool call
+  tool      {phase, id, name[, status, ms, args]}   "start" then "end"; args as the tool read them
   map       {routes: [{number, steps}]}       after a plan_trip end with geometry; page only
   delta     {text}                            repeated
   usage     {input_tokens, output_tokens}     when the provider reports it
@@ -132,8 +132,8 @@ def create_app(router=None, chat=None, tools=None) -> FastAPI:
 async def answer(router, chat, tools, body: ChatRequest) -> AsyncIterator[str]:
     request_id = uuid.uuid4().hex
     started = time.monotonic()
-    first = next((t.content for t in body.history if t.role == "user"), body.message)
-    lang = replies.conversation_language(first)
+    # [2026-12-01] The reply follows the language of this message, not the first one.
+    lang = replies.language(body.message)
     summary: dict = {"request_id": request_id, "lang": lang}
     reason = "error"
     try:
@@ -211,7 +211,9 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
             if isinstance(event, ToolStarted):
                 yield sse("tool", {"phase": "start", "id": event.id, "name": event.name})
             elif isinstance(event, ToolFinished):
-                summary.setdefault("tools", []).append([event.name, event.status, event.ms])
+                summary.setdefault("tools", []).append(
+                    [event.name, event.status, event.ms, event.args]
+                )
                 yield sse(
                     "tool",
                     {
@@ -220,6 +222,7 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
                         "name": event.name,
                         "status": event.status,
                         "ms": event.ms,
+                        "args": event.args,
                     },
                 )
                 if event.display is not None:

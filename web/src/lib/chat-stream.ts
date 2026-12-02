@@ -43,7 +43,20 @@ export interface RouterInfo {
 export interface ProviderInfo { name: string; model: string; skipped: [string, string][] }
 export interface UsageInfo { input_tokens: number; output_tokens: number }
 /** One tool call; status and ms arrive with its "end" event. */
-export interface ToolInfo { id: string; name: string; status: string | null; ms: number | null }
+export interface ToolInfo {
+  id: string; name: string; status: string | null; ms: number | null;
+  /** How the tool read its arguments, e.g. "Metrotown → Waterfront · now" (debug drawer). */
+  args: string | null;
+}
+
+/** [2026-12-01] One line from the arguments the service echoes on the end event. */
+export function describeArgs(args: unknown): string | null {
+  if (!args || typeof args !== 'object') return null;
+  const a = args as Record<string, unknown>;
+  if (typeof a.origin !== 'string' || typeof a.destination !== 'string') return null;
+  const when = typeof a.depart_at === 'string' ? a.depart_at : 'now';
+  return `${a.origin} → ${a.destination} · ${when}`;
+}
 
 export interface AssistantTurn {
   text: string;
@@ -63,8 +76,8 @@ export function emptyTurn(): AssistantTurn {
 
 function applyTool(tools: ToolInfo[], data: Record<string, unknown>): ToolInfo[] {
   const id = String(data.id);
-  if (data.phase === 'start') return [...tools, { id, name: String(data.name), status: null, ms: null }];
-  return tools.map((t) => (t.id === id ? { ...t, status: String(data.status), ms: Number(data.ms) } : t));
+  if (data.phase === 'start') return [...tools, { id, name: String(data.name), status: null, ms: null, args: null }];
+  return tools.map((t) => (t.id === id ? { ...t, status: String(data.status), ms: Number(data.ms), args: describeArgs(data.args) } : t));
 }
 
 const TOOL_LABELS: Record<string, string> = { plan_trip: 'Finding routes…' };

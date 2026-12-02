@@ -8,7 +8,7 @@ import pytest
 from test_trip_plan import B99, google, snapshot
 
 from agent_service.llm import ToolCallAssembler
-from agent_service.routes_client import RoutesClient
+from agent_service.routes_client import RoutesClient, regional
 from agent_service.tools import Tools
 from agent_service.trip_plan import VANCOUVER
 
@@ -124,3 +124,54 @@ def test_streamed_tool_call_fragments_are_joined_by_index():
     first, second = assembler.calls()
     assert (first.id, first.name, json.loads(first.arguments)["origin"]) == ("c1", "plan_trip", "A")
     assert second.id == "c2"
+
+
+async def test_leaving_now_sends_no_departure_time_and_reports_the_arguments():
+    seen = []
+    outcome = await tools(answering(seen=seen)).new_request().execute("plan_trip", args())
+    assert "departureTime" not in json.loads(seen[0].content)
+    assert "geocodingResults" in seen[0].headers["X-Goog-FieldMask"]
+    assert outcome.args["origin"] == "Commercial-Broadway" and outcome.args["depart_at"] is None
+
+
+async def test_a_place_google_cannot_find_is_named_not_reported_as_no_routes():
+    payload = {
+        "geocodingResults": {
+            "origin": {"geocoderStatus": {}, "type": ["transit_station"]},
+            "destination": {"geocoderStatus": {"code": 5, "message": "NOT_FOUND"}},
+        }
+    }
+    outcome = await tools(answering(payload)).new_request().execute("plan_trip", args())
+    assert outcome.status == "place_not_found"
+    assert "destination" in outcome.content and "origin" not in outcome.content
+    assert outcome.args["places"]["origin"]["types"] == ["transit_station"]
+
+
+async def test_a_partial_match_is_passed_to_the_model():
+    payload = google([B99])
+    payload["geocodingResults"] = {"destination": {"partialMatch": True}}
+    outcome = await tools(answering(payload)).new_request().execute("plan_trip", args())
+    assert outcome.status == "ok" and json.loads(outcome.content)["partial_match"] == [
+        "destination"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("place", "sent"),
+    [
+        ("Waterfront Station", "Waterfront Station, BC, Canada"),
+        ("UBC", "UBC, BC, Canada"),  # "UBC" is not "BC"
+        ("6000 Student Union Blvd, Vancouver, BC", "6000 Student Union Blvd, Vancouver, BC"),
+        ("Metrotown, Burnaby B.C.", "Metrotown, Burnaby B.C."),
+    ],
+)
+def test_the_region_is_added_in_code_unless_the_place_names_the_province(place, sent):
+    assert regional(place) == sent
+
+
+async def test_google_receives_the_regional_place_and_a_region_code():
+    seen = []
+    await tools(answering(seen=seen)).new_request().execute("plan_trip", args())
+    body = json.loads(seen[0].content)
+    assert body["origin"]["address"] == "Commercial-Broadway, BC, Canada"
+    assert body["regionCode"] == "ca"

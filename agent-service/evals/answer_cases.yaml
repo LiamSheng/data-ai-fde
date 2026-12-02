@@ -1,0 +1,84 @@
+# Answer eval cases [2026-12-01]. Each case runs the real agent loop and LLM with
+# plan_trip answered from a fixture (answer_fixtures.py), so every figure the
+# answer may quote is known. `lang` is the reply language the rule expects.
+# `winner`: a comparison field the answer must agree with (heuristic check).
+cases:
+  - id: direct-en
+    message: How do I get from Commercial-Broadway to UBC?
+    fixture: direct_99
+    lang: en
+    expect_status: ok
+
+  - id: direct-zh
+    message: 从 Commercial-Broadway 怎么去 UBC？
+    fixture: direct_99
+    lang: zh
+    expect_status: ok
+
+  - id: direct-en-delay-question
+    message: I'm going from Commercial-Broadway to UBC now. How late does the bus usually run?
+    fixture: direct_99
+    lang: en
+    expect_status: ok
+
+  # Finding b (2026-11-30): the model named the wrong route as the roomier one and
+  # merged the p90 with the late share.
+  - id: compare-slack-en
+    message: Waterfront to Kerrisdale. Which route gives me the most time to make my transfer?
+    fixture: two_transfers
+    lang: en
+    expect_status: ok
+    winner: most_transfer_slack
+
+  - id: compare-slack-zh
+    message: 从 Waterfront 到 Kerrisdale，哪条路线换乘时间最充裕？
+    fixture: two_transfers
+    lang: zh
+    expect_status: ok
+    winner: most_transfer_slack
+
+  - id: high-risk-en
+    message: Metrotown to UBC, leaving now
+    fixture: tight_high_risk
+    lang: en
+    expect_status: ok
+
+  - id: walking-only-en
+    message: How do I get from Granville Station to Waterfront Station?
+    fixture: walking_only
+    lang: en
+    expect_status: no_routes
+
+  - id: place-not-found-en
+    message: How do I get from Metrotown to Blorp Plaza?
+    fixture: destination_not_found
+    lang: en
+    expect_status: place_not_found
+
+  # 2026-12-01: the reply follows the current message's language, whatever came before.
+  - id: switch-to-en
+    history:
+      - {role: user, content: 99 路平时晚点吗？}
+      - {role: assistant, content: 你想从哪里出发，到哪里去？}
+    message: How do I get from Commercial-Broadway to UBC?
+    fixture: direct_99
+    lang: en
+    expect_status: ok
+
+  - id: switch-to-zh
+    history:
+      - {role: user, content: "Is the 99 usually late?"}
+      - {role: assistant, content: "Where are you travelling from and to?"}
+    message: 从 Commercial-Broadway 怎么去 UBC？
+    fixture: direct_99
+    lang: zh
+    expect_status: ok
+
+  # 2026-12-01: "Waterfront" alone was not found. The model completes the name and
+  # says which place it searched for; the service adds the region.
+  - id: complete-place-en
+    message: How do I get from Metrotown to Waterfront?
+    fixture: metrotown_waterfront
+    lang: en
+    expect_status: ok
+    expect_destination: Waterfront Station
