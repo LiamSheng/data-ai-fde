@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseEvents, applyEvent, emptyTurn, historyContent, plainText, recentHistory, statusLine } from '../src/lib/chat-stream.ts';
-import { decodePolyline, labelPoint } from '../src/lib/route-overlay.ts';
+import { decodePolyline, highlightSchedule, labelPoint } from '../src/lib/route-overlay.ts';
 
 const sse = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
@@ -121,4 +121,13 @@ test('route labels sit at staggered points so overlapping routes do not stack th
   const path = Array.from({ length: 11 }, (_, i) => ({ lat: i, lng: 0 }));
   assert.deepEqual([1, 2, 3].map((n) => labelPoint(path, n).lat), [3, 5, 7]);
   assert.equal(labelPoint([], 1), null);
+});
+
+test('a highlighted route blinks three times and returns to normal; reduced motion only thickens it', () => {
+  const blink = highlightSchedule(false);
+  assert.equal(blink.filter(([, state]) => state === 'bold').length, 3);
+  assert.deepEqual(blink.at(-1), [1800, 'normal']);
+  assert.deepEqual(highlightSchedule(true), [[0, 'bold'], [1800, 'normal']]);
+  // In time order, so a later step never runs before an earlier one.
+  assert.deepEqual(blink.map(([at]) => at), [...blink.map(([at]) => at)].sort((a, b) => a - b));
 });
