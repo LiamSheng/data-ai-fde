@@ -302,19 +302,28 @@ def _unique_best(scores: dict[int, float]) -> int | None:
 
 
 def compare(routes: list[Route]) -> dict[str, int | None] | None:
-    """Which route is fastest, has fewest transfers, and has the most room at its
-    tightest connection. Only routes with transfers and known slack compete for the
-    last; a direct route has no connection to miss and is told apart by transfers."""
+    """Which route takes the least time door to door, gets off its last vehicle
+    first, has fewest transfers, and has the most room at its tightest connection.
+
+    [2026-12-02] "Fastest" was the shortest duration, and the card said it arrived
+    N minutes sooner; a route leaving 5 minutes later with the same arrival was
+    tagged "5 min sooner" (browser check). Duration and arrival are now separate.
+    Arrival is the last alighting time ("HH:MM", same day): the final walk differs
+    by route by a few minutes, and a trip past midnight compares wrongly; both
+    are accepted, not guarded. Only routes with transfers and known slack compete
+    for slack; a direct route has no connection to miss and is told apart by
+    transfers."""
     if len(routes) < 2:
         return None
     durations = {r.number: r.duration_min for r in routes if r.duration_min is not None}
-    fastest = _unique_best({n: -d for n, d in durations.items()})
-    # How much faster than the next route, so "about 20 minutes faster" is quoted,
-    # not computed by the model (2026-12-01 eval: right arithmetic, broken rule).
-    others = [d for n, d in durations.items() if n != fastest]
+    shortest = _unique_best({n: -d for n, d in durations.items()})
+    others = [d for n, d in durations.items() if n != shortest]
+    arrivals = {r.number: _minutes(r.arrival_local) for r in routes}
     return {
-        "fastest": fastest,
-        "fastest_by_min": None if fastest is None else min(others) - durations[fastest],
+        "shortest": shortest,
+        # How much less than the next route, quoted on the card, never by the model.
+        "shortest_by_min": None if shortest is None else min(others) - durations[shortest],
+        "arrives_first": _unique_best({n: -a for n, a in arrivals.items()}),
         "fewest_transfers": _unique_best({r.number: -r.transfers for r in routes}),
         "most_transfer_slack": _unique_best(
             {
@@ -324,6 +333,11 @@ def compare(routes: list[Route]) -> dict[str, int | None] | None:
             }
         ),
     }
+
+
+def _minutes(hhmm: str) -> int:
+    hours, minutes = hhmm.split(":")
+    return int(hours) * 60 + int(minutes)
 
 
 def map_display(result: TripResult) -> dict | None:

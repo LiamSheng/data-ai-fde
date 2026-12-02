@@ -15,6 +15,8 @@ One module renders three views of one TripResult, so they cannot disagree (M2):
   change on route 2" can be answered; stations and lines only, no figures.
 """
 
+import re
+
 from agent_service.trip_plan import Leg, Route, TripResult
 
 ATTRIBUTION = {
@@ -27,10 +29,12 @@ _WORDS = {
         "route": "路线 {n}",
         "direct": "直达",
         "transfers": "换乘 {k} 次",
-        "minutes": "{m} 分钟",
+        "span": "{dep} 上车 → {arr} 下车",
+        "minutes": "含步行全程 {m} 分钟",
         "towards": "往 {h}",
-        "fastest": "最快",
-        "fastest_by": "最快，早到 {m} 分钟",
+        "shortest": "用时最短",
+        "shortest_by": "用时最短，少 {m} 分钟",
+        "arrives_first": "最早到达",
         "fewest_transfers": "换乘最少",
         "most_transfer_slack": "换乘最从容",
         "transfer": "在 {at} 换乘，留有 {m} 分钟",
@@ -40,6 +44,7 @@ _WORDS = {
         "elevated": "{at} 换乘有一定风险：前一段车约每 10 班有 1 班晚到会赶不上。",
         "low": "{at} 换乘比较从容。",
         "weekday": "工作日",
+        "bound": {"NB": "北行", "SB": "南行", "EB": "东行", "WB": "西行"},
         "saturday": "周六",
         "sunday": "周日",
         "shown": "（已向用户展示以下路线卡片）",
@@ -53,10 +58,12 @@ _WORDS = {
         "route": "Route {n}",
         "direct": "Direct",
         "transfers": "{k} transfer{s}",
-        "minutes": "{m} min",
+        "span": "Board {dep} → off {arr}",
+        "minutes": "{m} min door to door",
         "towards": "towards {h}",
-        "fastest": "Fastest",
-        "fastest_by": "Fastest, {m} min sooner",
+        "shortest": "Shortest trip",
+        "shortest_by": "Shortest trip, {m} min less",
+        "arrives_first": "Arrives first",
         "fewest_transfers": "Fewest transfers",
         "most_transfer_slack": "Most time to transfer",
         "transfer": "Change at {at}, {m} min to make it",
@@ -68,6 +75,7 @@ _WORDS = {
         "enough to miss it.",
         "low": "The transfer at {at} is comfortable.",
         "weekday": "weekdays",
+        "bound": {"NB": "northbound", "SB": "southbound", "EB": "eastbound", "WB": "westbound"},
         "saturday": "Saturdays",
         "sunday": "Sundays",
         "shown": "(The user was shown these route cards.)",
@@ -85,6 +93,19 @@ def _number(value: float) -> str:
     return f"{value:g}"
 
 
+_BOUND = re.compile(r"^(NB|SB|EB|WB)\s+(.*)$")
+
+
+def stop_name(raw: str, lang: str) -> str:
+    """A bus stop as people say it [2026-12-02]: Google passes TransLink's stop names
+    through, e.g. "WB W Hastings St @ Richards St" -> "W Hastings St & Richards St
+    (westbound)". Station names are left as they are."""
+    match = _BOUND.match(raw)
+    name, bound = (match.group(2), match.group(1)) if match else (raw, None)
+    name = name.replace(" @ ", " & ")
+    return f"{name} ({_WORDS[lang]['bound'][bound]})" if bound else name
+
+
 def _line(leg: Leg) -> str:
     return leg.line or leg.line_name or leg.mode.title()
 
@@ -99,9 +120,11 @@ def _tags(route: Route, comparison: dict | None, words: dict) -> list[str]:
     if not comparison:
         return []
     tags = []
-    if comparison.get("fastest") == route.number:
-        by = comparison.get("fastest_by_min")
-        tags.append(words["fastest_by"].format(m=by) if by else words["fastest"])
+    if comparison.get("shortest") == route.number:
+        by = comparison.get("shortest_by_min")
+        tags.append(words["shortest_by"].format(m=by) if by else words["shortest"])
+    if comparison.get("arrives_first") == route.number:
+        tags.append(words["arrives_first"])
     if comparison.get("fewest_transfers") == route.number:
         tags.append(words["fewest_transfers"])
     if comparison.get("most_transfer_slack") == route.number:
@@ -109,9 +132,10 @@ def _tags(route: Route, comparison: dict | None, words: dict) -> list[str]:
     return tags
 
 
-def _evidence(route: Route, words: dict) -> list[str]:
+def _evidence(route: Route, lang: str) -> list[str]:
     """Statements from the delay snapshot. Legs without data say nothing (the user's
     rule: what we have no data for is not mentioned)."""
+    words = _WORDS[lang]
     lines = []
     for leg in route.legs:
         d = leg.delay
@@ -128,7 +152,7 @@ def _evidence(route: Route, words: dict) -> list[str]:
         )
     for risk in route.transfer_risks:
         if risk.risk in ("high", "elevated", "low"):
-            lines.append(words[risk.risk].format(at=risk.at))
+            lines.append(words[risk.risk].format(at=stop_name(risk.at, lang)))
     return lines
 
 
@@ -139,7 +163,10 @@ def _card(route: Route, result: TripResult, lang: str) -> dict:
         transfers = words["transfers"].format(k=route.transfers, s=s)
     else:
         transfers = words["direct"]
-    summary = [f"{route.departure_local}–{route.arrival_local}"]
+    # The span is first boarding to last alighting; the duration is door to door,
+    # walks included: labelled so, since 14:04-14:37 next to "38 min" read as an
+    # error (browser check 2026-12-02).
+    summary = [words["span"].format(dep=route.departure_local, arr=route.arrival_local)]
     if route.duration_min is not None:
         summary.append(words["minutes"].format(m=route.duration_min))
     summary.append(transfers)
@@ -151,16 +178,19 @@ def _card(route: Route, result: TripResult, lang: str) -> dict:
                 "mode": leg.mode,
                 "line": _line(leg),
                 "towards": towards,
-                "board": {"stop": leg.board.stop, "time": leg.board.time_local},
-                "alight": {"stop": leg.alight.stop, "time": leg.alight.time_local},
+                "board": {"stop": stop_name(leg.board.stop, lang), "time": leg.board.time_local},
+                "alight": {
+                    "stop": stop_name(leg.alight.stop, lang),
+                    "time": leg.alight.time_local,
+                },
             }
         )
     connections = [
-        words["transfer"].format(at=r.at, m=_number(r.slack_min))
+        words["transfer"].format(at=stop_name(r.at, lang), m=_number(r.slack_min))
         for r in route.transfer_risks
         if r.slack_min is not None
     ]
-    evidence = _evidence(route, words)
+    evidence = _evidence(route, lang)
     return {
         "number": route.number,
         "title": words["route"].format(n=route.number),
@@ -186,11 +216,15 @@ def cards(result: TripResult, lang: str) -> dict | None:
     }
 
 
-def _stations(route: Route, words: dict) -> str:
+def _stations(route: Route, lang: str) -> str:
+    words = _WORDS[lang]
     first, *rest = route.legs
-    parts = [_line(first), words["board"].format(stop=first.board.stop)]
-    parts += [words["change"].format(stop=leg.board.stop, line=_line(leg)) for leg in rest]
-    parts.append(words["alight"].format(stop=route.legs[-1].alight.stop))
+    parts = [_line(first), words["board"].format(stop=stop_name(first.board.stop, lang))]
+    parts += [
+        words["change"].format(stop=stop_name(leg.board.stop, lang), line=_line(leg))
+        for leg in rest
+    ]
+    parts.append(words["alight"].format(stop=stop_name(route.legs[-1].alight.stop, lang)))
     return words["comma"].join(parts)
 
 
@@ -202,27 +236,30 @@ def history_text(result: TripResult, lang: str) -> str:
     lines = [words["shown"]]
     for route in result.routes:
         title = words["route"].format(n=route.number)
-        lines.append(f"{title}{words['colon']}{_stations(route, words)}")
+        lines.append(f"{title}{words['colon']}{_stations(route, lang)}")
     return "\n".join(lines)
 
 
-def model_view(result: TripResult) -> dict:
+def model_view(result: TripResult, lang: str = "en") -> dict:
     """What the model reads instead of the full result: enough to recommend and to
-    answer "which one", no time, duration, delay or slack figure to restate."""
+    answer "which one", no time, duration, delay or slack figure to restate. Stop
+    names as the cards show them, so the model and the cards name places alike."""
     routes = [
         {
             "number": r.number,
             "lines": [_line(leg) for leg in r.legs],
-            "board_at": r.legs[0].board.stop,
-            "transfer_at": [leg.board.stop for leg in r.legs[1:]],
-            "alight_at": r.legs[-1].alight.stop,
-            "transfer_risks": [{"at": t.at, "risk": t.risk} for t in r.transfer_risks],
+            "board_at": stop_name(r.legs[0].board.stop, lang),
+            "transfer_at": [stop_name(leg.board.stop, lang) for leg in r.legs[1:]],
+            "alight_at": stop_name(r.legs[-1].alight.stop, lang),
+            "transfer_risks": [
+                {"at": stop_name(t.at, lang), "risk": t.risk} for t in r.transfer_risks
+            ],
         }
         for r in result.routes
     ]
     comparison = None
     if result.comparison:
-        comparison = {k: v for k, v in result.comparison.items() if k != "fastest_by_min"}
+        comparison = {k: v for k, v in result.comparison.items() if k != "shortest_by_min"}
     view = {"status": result.status, "routes": routes, "comparison": comparison}
     if result.status == "ok":
         view["shown_to_user"] = "route cards with all times, durations, delays and risks"

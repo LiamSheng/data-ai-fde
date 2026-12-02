@@ -234,7 +234,7 @@ async def test_route_geometry_goes_to_the_page_after_the_tool_and_never_to_the_m
 
 async def test_route_cards_go_to_the_page_in_the_reply_language_and_never_to_the_model():
     """[2026-12-02] The cards are what the user reads; the model sees only its view."""
-    cards = {"routes": [{"number": 1, "title": "路线 1"}], "history": "（已向用户展示）"}
+    cards = {"routes": [{"number": 1, "title": "卡片标题"}], "history": "（已向用户展示）"}
     chat = TurnsChat([[ToolCall("c1", "plan_trip", "{}")], [TextDelta("选路线 1。")]])
     tools = OneTool(cards=cards)
     response = await post(FakeRouter(), chat, tools, message="去 UBC 怎么走？")
@@ -242,4 +242,4 @@ async def test_route_cards_go_to_the_page_in_the_reply_language_and_never_to_the
     names = [name for name, _ in parsed]
     assert names[names.index("tool") : names.index("tool") + 3] == ["tool", "tool", "cards"]
     assert parsed[names.index("cards")][1] == cards and tools.langs == ["zh"]
-    assert "路线 1" not in "".join(chat.prompts)
+    assert "卡片标题" not in "".join(chat.prompts)

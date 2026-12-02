@@ -79,6 +79,8 @@ def test_the_winner_check_judges_the_route_the_claim_is_about():
     assert checks.check_named_winner(contrast, 2) == []
     assert checks.check_named_winner("路线 2 的换乘余量最大，但路线 1 更快。", 2) == []
     assert checks.check_named_winner("换乘最充裕的是 2 号。", 2) == []
+    # 2026-12-02 false positive: a comparative, not a superlative, with two routes.
+    assert checks.check_named_winner("想换乘更从容的话选路线 2，赶时间选路线 1。", 2) == []
     assert checks.check_named_winner("Route 1 gives you the most time to transfer.", 2)
     assert checks.check_named_winner("Both routes work.", 2)  # no claim at all
 
@@ -98,6 +100,8 @@ def test_english_prose_inside_a_chinese_answer_fails():
     assert checks.check_language(names, "zh") == []
     assert checks.check_language(mixed, "zh")
     assert checks.check_language("坐路线 1。", "en")
+    # 2026-12-02 false positive: a short card-mode answer is still Chinese.
+    assert checks.check_language("路线 2 在 Metrotown Station 换乘 049。", "zh") == []
 
 
 def test_the_eval_records_every_request_and_the_prompt_version():

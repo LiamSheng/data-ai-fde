@@ -50,7 +50,8 @@ export function startChat(doc: Document, url = CHAT_URL): void {
     head.append(badge, node('span', 'route-card__title', route.title));
     for (const tag of route.tags) head.append(node('span', 'route-card__tag', tag));
     el.append(head, node('p', 'route-card__summary', route.summary));
-    const legs = node('ol', 'route-card__legs');
+    // A list without numbers: "1. 2." on the legs read as route numbers (browser check 2026-12-02).
+    const legs = node('ul', 'route-card__legs');
     for (const leg of route.legs) {
       const item = node('li', 'route-card__leg');
       item.append(node('span', 'route-card__line', leg.line));

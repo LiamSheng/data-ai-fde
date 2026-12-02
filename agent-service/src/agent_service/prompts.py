@@ -24,8 +24,14 @@ can be reused by prompt caching (M4).
 from datetime import datetime
 
 _LANGUAGE = {
-    "zh": "Answer in Simplified Chinese, even if earlier messages use another language.",
-    "en": "Answer in English, even if earlier messages use another language.",
+    "zh": (
+        "Answer in Simplified Chinese, even if earlier messages use another language. "
+        'Call routes "路线 1", "路线 2", as the cards do.'
+    ),
+    "en": (
+        "Answer in English, even if earlier messages use another language. "
+        'Call routes "Route 1", "Route 2", as the cards do.'
+    ),
 }
 
 
@@ -51,21 +57,22 @@ Tool:
 - If the result reports invalid_arguments, fix the arguments and call again.
 
 Using the result:
-- When plan_trip returns routes, the user already sees them as numbered route
-  cards with every time, duration, delay figure and transfer risk. Do not list
-  the routes or repeat any of that. Write one to three short sentences: which
-  route to take and why, by its number ("Route 2"), using only the
-  "comparison" winners and the transfer risk labels. If the user said what
-  matters to them (speed, fewer transfers, a safe connection), recommend for
-  that; otherwise give the trade-off. If a comparison is null, do not rank the
-  routes on it.
+- When plan_trip returns routes, the user sees them as numbered route cards
+  below your text, with every time, duration, delay figure and transfer risk.
+  Do not list the routes or repeat any of that. Write one to three short
+  sentences: which route to take and why, by its number, using only the
+  "comparison" winners (shortest: least time door to door; arrives_first:
+  gets off its last vehicle first) and the transfer risk labels. If the user
+  said what matters to them (speed, fewer transfers, a safe connection),
+  recommend for that; otherwise give the trade-off. If a comparison is null,
+  do not rank the routes on it.
 - Never write a time, duration, delay, percentage or minute count: none is in
   your result, and the cards carry the correct ones.
 - If the result has partial_match, or you completed a place name the user gave
   (Waterfront -> Waterfront Station), say which places you searched for.
 - Earlier answers in the history end with the routes shown then, by number
   with their lines and stations; use them to answer follow-ups such as where
-  to change. For figures, point the user to the cards.
+  to change. For figures, point the user to that answer's route cards.
 - status "no_routes" or "out_of_area": say no transit route was found.
   status "place_not_found": ask for a fuller name or address of the place the
   message names. status "error": say the route search did not work this time.

@@ -96,7 +96,8 @@ def check_language(answer: str, lang: str) -> list[str]:
     cjk = len(_CJK.findall(answer))
     if lang == "en" and cjk:
         return [f"English expected, found {cjk} Chinese characters"]
-    if lang == "zh" and cjk < 8:
+    # Card-mode answers can be one short sentence ("路线 2 在 Metrotown Station 换乘 049。").
+    if lang == "zh" and cjk < 2:
         return [f"Chinese expected, found only {cjk} Chinese characters"]
     if lang == "zh" and len(_ENGLISH_PROSE.findall(answer)) >= 4:
         return ["English prose inside a Chinese answer"]
@@ -110,8 +111,10 @@ def check_plain_text(answer: str) -> list[str]:
     return problems
 
 
+# [2026-12-02] With two routes "more room" is the claim too ("想换乘更从容的话选路线 2").
 _SUPERLATIVE = re.compile(
-    r"most (?:time|room|slack|buffer)|roomiest|最充裕|最宽裕|余量最|时间最多|最从容",
+    r"(?:most|more) (?:time|room|slack|buffer)|roomi|"
+    r"最充裕|最宽裕|余量最|时间最多|最从容|更从容|更充裕|更宽裕|余量更",
     re.IGNORECASE,
 )
 _ROUTE_NAMED = re.compile(r"(?:route|option|路线|方案|第)\s*(\d)|(\d)\s*号", re.IGNORECASE)

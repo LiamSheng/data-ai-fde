@@ -242,7 +242,7 @@ class ToolSession:
         result = build_result(google, self.tools.snapshot)
         # [2026-12-02] The model reads a view with no figures in it; the figures go to
         # the user as code-written route cards (cards.py).
-        payload = cards.model_view(result)
+        payload = cards.model_view(result, self.lang)
         # A partial match is Google guessing: the model should say how it read the place.
         guessed = [end for end, place in places.items() if place.get("partial_match")]
         if guessed:

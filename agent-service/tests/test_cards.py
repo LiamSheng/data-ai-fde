@@ -67,15 +67,40 @@ def test_risk_wording_follows_the_label(fixture, phrase):
 def test_comparison_tags_come_from_the_code_comparison():
     """Ruled out: "route 1 is 20 minutes faster than the fastest route"."""
     shown = cards.cards(result("two_transfers"), "en")["routes"]
-    assert shown[0]["tags"] == ["Fastest, 20 min sooner"]
+    assert shown[0]["tags"] == ["Shortest trip, 20 min less", "Arrives first"]
     assert shown[1]["tags"] == ["Most time to transfer"]
+
+
+def test_a_shorter_trip_with_the_same_arrival_does_not_arrive_sooner():
+    """Browser check 2026-12-02: a route leaving 5 minutes later, same arrival, was
+    tagged "Fastest, 5 min sooner". Shorter is not earlier."""
+    same_arrival = FIXTURES["two_transfers"]()
+    early, late = same_arrival["routes"]
+    late["legs"][0]["steps"][3]["transitDetails"]["stopDetails"]["arrivalTime"] = early["legs"][0][
+        "steps"
+    ][3]["transitDetails"]["stopDetails"]["arrivalTime"]
+    shown = cards.cards(build_result(same_arrival, snapshot()), "en")["routes"]
+    assert not any("Arrives first" in c["tags"] for c in shown)
+    assert any(t.startswith("Shortest trip") for t in shown[0]["tags"])
+
+
+def test_bus_stop_names_read_as_people_say_them():
+    assert cards.stop_name("WB W Hastings St @ Richards St", "en") == (
+        "W Hastings St & Richards St (westbound)"
+    )
+    assert cards.stop_name("WB W Hastings St @ Richards St", "zh") == (
+        "W Hastings St & Richards St (西行)"
+    )
+    assert cards.stop_name("Metrotown Station", "zh") == "Metrotown Station"
 
 
 def test_a_direct_route_and_both_languages_render():
     zh = cards.cards(result("direct_99"), "zh")["routes"][0]
     en = cards.cards(result("direct_99"), "en")["routes"][0]
-    assert zh["summary"] == "08:05–08:30 · 31 分钟 · 直达" and zh["tags"] == []
-    assert en["summary"] == "08:05–08:30 · 31 min · Direct"
+    # The span is boarding to alighting; the duration is labelled door to door.
+    assert zh["summary"] == "08:05 上车 → 08:30 下车 · 含步行全程 31 分钟 · 直达"
+    assert en["summary"] == "Board 08:05 → off 08:30 · 31 min door to door · Direct"
+    assert zh["tags"] == []
 
 
 def test_no_cards_without_routes():
@@ -93,7 +118,7 @@ def test_the_model_and_the_history_see_no_figure(fixture):
     view = cards.model_view(result(fixture))
     numbers = [v for r in view["routes"] for k, v in r.items() if isinstance(v, int | float)]
     assert numbers == [r["number"] for r in view["routes"]]
-    assert "fastest_by_min" not in (view["comparison"] or {})
+    assert "shortest_by_min" not in (view["comparison"] or {})
     for text in (
         json.dumps(view),
         *(cards.history_text(result(fixture), lang) for lang in ("en", "zh")),
