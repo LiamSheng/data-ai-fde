@@ -46,8 +46,10 @@ async def test_a_good_call_reaches_google_with_the_local_time_in_utc():
     assert "transitDetails" in request.headers["X-Goog-FieldMask"]
     assert body["departureTime"] == "2026-12-01T15:00:00Z"  # 08:00 local, UTC-7
     result = json.loads(outcome.content)
-    assert outcome.status == "ok" and result["data_as_of"] == "2026-11-25"
-    assert result["depart_at_local"] == "2026-12-01T08:00"
+    assert outcome.status == "ok" and result["routes"][0]["number"] == 1
+    # [2026-12-02] The model reads the figure-free view; the figures go to the cards.
+    assert "typical_delay_min" not in outcome.content
+    assert outcome.cards["routes"][0]["evidence"]["source"].endswith("(through 2026-11-25)")
 
 
 @pytest.mark.parametrize(

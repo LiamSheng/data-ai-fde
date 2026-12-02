@@ -10,7 +10,7 @@ import yaml
 from test_answer_checks import FIXTURES
 
 CASES = Path(__file__).resolve().parents[1] / "evals/answer_cases.yaml"
-STATUSES = {"ok", "no_routes", "out_of_area", "place_not_found"}
+STATUSES = {"ok", "no_routes", "out_of_area", "place_not_found", "none"}
 
 
 def test_every_case_parses_and_names_a_fixture_a_language_and_a_status():
@@ -21,5 +21,7 @@ def test_every_case_parses_and_names_a_fixture_a_language_and_a_status():
         assert case["lang"] in {"en", "zh"}, case["id"]
         assert case["expect_status"] in STATUSES, case["id"]
         assert isinstance(case["message"], str) and case["message"].strip(), case["id"]
+        if "follow_up_of" in case:
+            assert case["follow_up_of"]["fixture"] in FIXTURES, case["id"]
         for turn in case.get("history", []):
             assert turn["role"] in {"user", "assistant"} and isinstance(turn["content"], str)

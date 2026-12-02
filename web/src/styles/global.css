@@ -28,7 +28,8 @@
   --selection: var(--color-accent-wash);
   --selection-foreground: var(--color-ink);
   /* Routes 1-3 on the map (route-overlay.ts), distinct from each other and from the map style. */
-  --color-route-1: #1f6feb;
+  /* [2026-12-02] Route 1 was #1f6feb, too close to the base map's roads and transit lines. */
+  --color-route-1: #7048e8;
   --color-route-2: #d9480f;
   --color-route-3: #2b8a3e;
   /* The Map page's column, a fixed share of the window so the gutters keep their proportion;
@@ -311,12 +312,33 @@ select:focus-visible {
 .chat-message--user { align-self: flex-end; background: var(--color-accent); color: var(--color-accent-ink); }
 .chat-message--assistant { align-self: flex-start; background: var(--color-paper); color: var(--color-ink); border: var(--rule-hair) solid var(--color-rule); }
 .chat-message__status { color: var(--color-muted); }
-/* Statements drawn from the delay snapshot (the model marks them; chat-stream.ts segments). */
-.chat-evidence {
-  font-style: italic;
-  text-decoration: underline dotted var(--color-muted);
-  text-underline-offset: 0.2em;
+/* Statements drawn from the delay snapshot, on the route cards (agent-service cards.py). */
+.chat-evidence { font-style: italic; color: var(--color-muted); }
+/* Route cards [2026-12-02]: written by the service, laid out here; numbers match the map. */
+.route-cards { display: flex; flex-direction: column; gap: var(--space-xs); margin-top: var(--space-xs); white-space: normal; }
+.route-card {
+  border: var(--rule-hair) solid var(--color-rule);
+  border-left: 3px solid var(--route-color, var(--color-rule-2));
+  border-radius: var(--radius-card);
+  padding: var(--space-xs) var(--space-sm);
 }
+.route-card[data-route="1"] { --route-color: var(--color-route-1); }
+.route-card[data-route="2"] { --route-color: var(--color-route-2); }
+.route-card[data-route="3"] { --route-color: var(--color-route-3); }
+.route-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); font-weight: 600; }
+.route-card__badge {
+  display: inline-grid; place-items: center; width: 1.4em; height: 1.4em; border-radius: 50%;
+  background: var(--route-color, var(--color-muted)); color: #fff; font-size: 0.85em;
+}
+.route-card__tag {
+  font-weight: 400; font-size: 0.85em; padding: 0 0.5em; border-radius: 1em;
+  border: var(--rule-hair) solid var(--route-color, var(--color-rule-2));
+}
+.route-card__summary, .route-card__transfer, .route-card__source { margin: 0.2em 0; }
+.route-card__legs { margin: 0.2em 0; padding-left: 0; list-style: none; }
+.route-card__line { font-weight: 600; }
+.route-card__towards { color: var(--color-muted); }
+.route-card__evidence-lines { margin: 0.2em 0 0; padding-left: 1.2em; }
 .chat-message__error { color: var(--color-error); }
 .chat-form { display: flex; gap: var(--space-xs); align-items: flex-end; }
 .chat-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

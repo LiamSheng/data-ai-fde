@@ -5,8 +5,8 @@
  * Text from the server is set with textContent, never innerHTML: it is model output.
  */
 import {
-  applyEvent, emptyTurn, parseEvents, recentHistory, segments, statusLine,
-  type AssistantTurn, type HistoryTurn,
+  applyEvent, emptyTurn, historyContent, parseEvents, plainText, recentHistory, statusLine,
+  type AssistantTurn, type HistoryTurn, type RouteCard,
 } from './chat-stream';
 import { ROUTES_EVENT } from './route-overlay';
 
@@ -34,16 +34,56 @@ export function startChat(doc: Document, url = CHAT_URL): void {
     return el;
   }
 
+  function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string) {
+    const el = doc.createElement(tag);
+    el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  /** One route card. Text only, never innerHTML; the number badge uses the map's colour for that route. */
+  function card(route: RouteCard): HTMLElement {
+    const el = node('section', 'route-card');
+    el.dataset.route = String(route.number);
+    const head = node('header', 'route-card__head');
+    const badge = node('span', 'route-card__badge', String(route.number));
+    head.append(badge, node('span', 'route-card__title', route.title));
+    for (const tag of route.tags) head.append(node('span', 'route-card__tag', tag));
+    el.append(head, node('p', 'route-card__summary', route.summary));
+    // A list without numbers: "1. 2." on the legs read as route numbers (browser check 2026-12-02).
+    const legs = node('ul', 'route-card__legs');
+    for (const leg of route.legs) {
+      const item = node('li', 'route-card__leg');
+      // The headsign goes with the line, the direction with the stop: "(westbound) (towards …)" side by
+      // side read as one muddle (browser check 2026-12-02).
+      item.append(node('span', 'route-card__line', leg.line));
+      if (leg.towards) item.append(node('span', 'route-card__towards', ` ${leg.towards}`));
+      item.append(doc.createTextNode(
+        ` · ${leg.board.time} ${leg.board.stop} → ${leg.alight.time} ${leg.alight.stop}`));
+      legs.append(item);
+    }
+    el.append(legs);
+    for (const transfer of route.transfers) el.append(node('p', 'route-card__transfer', transfer));
+    if (route.evidence) {
+      // Statements from the delay snapshot, set apart and attributed (user requirement, 2026-11-30).
+      const evidence = node('div', 'route-card__evidence chat-evidence');
+      evidence.append(node('p', 'route-card__source', route.evidence.source));
+      const lines = node('ul', 'route-card__evidence-lines');
+      for (const line of route.evidence.lines) lines.append(node('li', '', line));
+      evidence.append(lines);
+      el.append(evidence);
+    }
+    return el;
+  }
+
   function render(el: HTMLElement, turn: AssistantTurn, note: string | null) {
-    // Built from text nodes and spans, never innerHTML: the answer is model output.
-    el.replaceChildren(...segments(turn.text).map(({ text, evidence }) => {
-      if (!evidence) return doc.createTextNode(text);
-      const span = doc.createElement('em');
-      span.className = 'chat-evidence';
-      span.title = 'From Transit\'s processed delay history';
-      span.textContent = text;
-      return span;
-    }));
+    // Built from text nodes, never innerHTML: the answer is model output.
+    el.replaceChildren(doc.createTextNode(plainText(turn.text)));
+    if (turn.cards) {
+      const list = node('div', 'route-cards');
+      list.append(...turn.cards.routes.map(card));
+      el.append(list);
+    }
     // Plain for now; the animated thinking indicator comes later (docs/planning, 2026-11-30).
     const status = note ? null : statusLine(turn);
     if (status) {
@@ -122,7 +162,7 @@ export function startChat(doc: Document, url = CHAT_URL): void {
     }
     render(answer, turn, note);
     if (!note && (turn.reason === 'answered' || turn.reason === 'out_of_scope')) {
-      history.push({ role: 'user', content: message }, { role: 'assistant', content: turn.text });
+      history.push({ role: 'user', content: message }, { role: 'assistant', content: historyContent(turn) });
     }
     if (debugList) debugEntry(debugList, message, turn, note, {
       firstTextMs: firstTextAt === null ? null : Math.round(firstTextAt - sentAt),
