@@ -113,3 +113,33 @@ def test_language_numbering_and_markdown():
     assert checks.check_language("Take the 99.", "zh")
     assert checks.check_numbering("3. Take the 99.", f)
     assert checks.check_plain_text("**Route 1**")
+
+
+def test_the_eval_records_every_request_and_the_prompt_version():
+    """[2026-12-02] An answer cannot be reproduced; its input must be replayable."""
+    import run_answer_eval as runner  # noqa: PLC0415
+
+    class Inner:
+        async def stream(self, messages, tools=None):
+            yield "event"
+
+    async def drive():
+        chat = runner.RecordingChat(Inner())
+        messages = [{"role": "system", "content": "prompt"}, {"role": "user", "content": "hi"}]
+        events = [e async for e in chat.stream(messages, [{"function": {"name": "plan_trip"}}])]
+        messages.append({"role": "assistant", "content": "later"})  # the loop mutates its list
+        return chat, events
+
+    chat, events = asyncio.run(drive())
+    assert events == ["event"]
+    assert chat.requests == [
+        {
+            "messages": [
+                {"role": "system", "content": "prompt"},
+                {"role": "user", "content": "hi"},
+            ],
+            "tools": ["plan_trip"],
+        }
+    ]
+    assert runner.prompt_hash(chat.requests) == runner.prompt_hash(chat.requests)
+    assert runner.code_version()["commit"]

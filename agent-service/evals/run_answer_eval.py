@@ -13,11 +13,20 @@ What is real and what is fixed (M8: fix what the eval does not measure):
 Each answer is checked against the tool results the model actually received
 (answer_checks.py). Rows go to results/answer-<UTC time>.jsonl (git-ignored) with
 the full answer and tool results, for the error analysis the counts cannot do.
+
+[2026-12-02] Each row also records what produced it, because an LLM answer cannot
+be reproduced and the prompt will change: the git commit (and whether the working
+tree had changes), a hash of the system prompt, and every request sent to the
+model -- the full message list, so a failing input can be replayed exactly. All
+of it is fixture data; no key or Google content is in it.
 """
 
 import argparse
 import asyncio
+import copy
+import hashlib
 import json
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +45,39 @@ from agent_service.config import Settings  # noqa: E402
 from agent_service.llm import FallbackChat  # noqa: E402
 from agent_service.router import RouterDecision  # noqa: E402
 from agent_service.tools import Tools, ToolSession  # noqa: E402
+
+
+class RecordingChat:
+    """Passes every call to the real chain and keeps what was sent."""
+
+    def __init__(self, inner):
+        self.inner, self.requests = inner, []
+
+    async def stream(self, messages, tools=None):
+        offered = None if tools is None else [t.get("function", t).get("name") for t in tools]
+        self.requests.append({"messages": copy.deepcopy(list(messages)), "tools": offered})
+        async for event in self.inner.stream(messages, tools):
+            yield event
+
+
+def code_version() -> dict:
+    """The commit the eval ran at, and whether agent-service had uncommitted changes."""
+
+    def git(*args):
+        result = subprocess.run(["git", *args], cwd=HERE, capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    status = git("status", "--porcelain", "--", str(HERE.parent))
+    return {"commit": git("rev-parse", "HEAD"), "dirty": None if status is None else bool(status)}
+
+
+def prompt_hash(requests: list[dict]) -> str | None:
+    """sha256 of the first system message: the prompt version, with the clock fixed."""
+    for request in requests:
+        for message in request["messages"]:
+            if message.get("role") == "system":
+                return hashlib.sha256(message["content"].encode()).hexdigest()[:16]
+    return None
 
 
 class InScope:
@@ -78,7 +120,8 @@ def parse_sse(text: str) -> list[tuple[str, dict]]:
     return parsed
 
 
-async def run_case(chat, case: dict) -> dict:
+async def run_case(inner_chat, case: dict) -> dict:
+    chat = RecordingChat(inner_chat)
     routes = FixtureRoutes(FIXTURES[case["fixture"]]())
     tools = RecordingTools(snapshot(), routes, clock=lambda: NOW)
     app = create_app(router=InScope(), chat=chat, tools=tools)
@@ -96,6 +139,8 @@ async def run_case(chat, case: dict) -> dict:
         "tool_results": tools.seen,
         "google_calls": routes.calls,
         "provider": next((d for name, d in events if name == "provider"), None),
+        "system_prompt_sha256": prompt_hash(chat.requests),
+        "requests": chat.requests,
     }
 
 
@@ -142,6 +187,9 @@ async def main():
     if args.case:
         cases = [c for c in cases if c["id"] == args.case]
     chat = FallbackChat.from_settings(Settings.from_env())
+    version = code_version()
+    if version["dirty"]:
+        print("warning: agent-service has uncommitted changes; rows record the commit only")
     out_dir = HERE / "results"
     out_dir.mkdir(exist_ok=True)
     out = out_dir / ("answer-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + ".jsonl")
@@ -157,7 +205,10 @@ async def main():
                     passed, seen = totals.setdefault(check, [0, 0])
                     totals[check] = [passed + (not problems), seen + 1]
                 sink.write(
-                    json.dumps({**case, "run": n, **run, "checks": graded}, ensure_ascii=False)
+                    json.dumps(
+                        {**case, "run": n, "version": version, **run, "checks": graded},
+                        ensure_ascii=False,
+                    )
                     + "\n"
                 )
                 mark = "PASS" if not failed else "FAIL"
