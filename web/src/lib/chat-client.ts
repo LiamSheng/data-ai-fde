@@ -54,10 +54,12 @@ export function startChat(doc: Document, url = CHAT_URL): void {
     const legs = node('ul', 'route-card__legs');
     for (const leg of route.legs) {
       const item = node('li', 'route-card__leg');
+      // The headsign goes with the line, the direction with the stop: "(westbound) (towards …)" side by
+      // side read as one muddle (browser check 2026-12-02).
       item.append(node('span', 'route-card__line', leg.line));
-      const towards = leg.towards ? ` (${leg.towards})` : '';
+      if (leg.towards) item.append(node('span', 'route-card__towards', ` ${leg.towards}`));
       item.append(doc.createTextNode(
-        ` ${leg.board.time} ${leg.board.stop} → ${leg.alight.time} ${leg.alight.stop}${towards}`));
+        ` · ${leg.board.time} ${leg.board.stop} → ${leg.alight.time} ${leg.alight.stop}`));
       legs.append(item);
     }
     el.append(legs);

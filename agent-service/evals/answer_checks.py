@@ -127,27 +127,36 @@ def _gap(mention: re.Match, claim: re.Match) -> int:
     return max(0, mention.start() - claim.end())
 
 
+def _subject(text: str, claim: re.Match) -> int | None:
+    named = [(_gap(m, claim), int(m.group(1) or m.group(2))) for m in _ROUTE_NAMED.finditer(text)]
+    return min(named)[1] if named else None
+
+
 def check_named_winner(answer: str, winner: int | None) -> list[str]:
-    """Heuristic: each "most room" claim is about the code's winner, judged by the
-    route named nearest to the claim in its clause. Other routes may be named
+    """Heuristic: each "most room" claim is about the code's winner: the route named
+    nearest to the claim in its clause, or, when the clause names none, in its
+    sentence ("take Route 2: it has the most slack"). Other routes may be named
     for contrast. Brittle (M8); read the misses."""
     if winner is None:
         return []
-    # Clauses, not sentences: "route 2 has the most room, but route 1 is faster"
-    # names the contrast in another clause.
-    clauses = re.split(r"[.!?。！？；;，,：:\n]", answer)
     claims = 0
-    for s in clauses:
-        for claim in _SUPERLATIVE.finditer(s):
-            named = [
-                (_gap(m, claim), int(m.group(1) or m.group(2))) for m in _ROUTE_NAMED.finditer(s)
-            ]
-            if not named:
-                continue
-            claims += 1
-            subject = min(named)[1]
-            if subject != winner:
-                return [f"'most room' is said of route {subject}, expected {winner}: {s[:80]!r}"]
+    for sentence in re.split(r"[.!?。！？\n]", answer):
+        for clause in re.split(r"[；;，,：:]", sentence):
+            for claim in _SUPERLATIVE.finditer(clause):
+                subject = _subject(clause, claim)
+                if subject is None:
+                    whole = next(
+                        m for m in _SUPERLATIVE.finditer(sentence) if m.group(0) == claim.group(0)
+                    )
+                    subject = _subject(sentence, whole)
+                if subject is None:
+                    continue
+                claims += 1
+                if subject != winner:
+                    return [
+                        f"'most room' is said of route {subject}, expected {winner}: "
+                        f"{sentence[:80]!r}"
+                    ]
     return [] if claims else [f"no sentence names the route with the most room ({winner})"]
 
 

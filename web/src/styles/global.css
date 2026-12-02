@@ -337,6 +337,7 @@ select:focus-visible {
 .route-card__summary, .route-card__transfer, .route-card__source { margin: 0.2em 0; }
 .route-card__legs { margin: 0.2em 0; padding-left: 0; list-style: none; }
 .route-card__line { font-weight: 600; }
+.route-card__towards { color: var(--color-muted); }
 .route-card__evidence-lines { margin: 0.2em 0 0; padding-left: 1.2em; }
 .chat-message__error { color: var(--color-error); }
 .chat-form { display: flex; gap: var(--space-xs); align-items: flex-end; }
