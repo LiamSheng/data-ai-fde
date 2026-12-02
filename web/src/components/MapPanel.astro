@@ -29,21 +29,39 @@ const hasKey = Boolean(import.meta.env.PUBLIC_GOOGLE_MAPS_API_KEY?.trim());
 
 <script>
   import { initializeMapPanel } from '../lib/map-client';
-  import { ROUTES_EVENT, drawRoutes, type MapRoute } from '../lib/route-overlay';
+  import {
+    FOCUS_EVENT, ROUTES_EVENT, drawRoutes, type DrawnRoutes, type MapRoute, type RouteFocus,
+  } from '../lib/route-overlay';
 
   const root = document.getElementById('map-panel');
   if (root) {
     const panel = initializeMapPanel(root, import.meta.env.PUBLIC_GOOGLE_MAPS_API_KEY);
-    let clear: (() => void) | undefined;
+    let drawn: DrawnRoutes | undefined;
+    let answer: string | null = null;
+    const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // The chat's latest route answer replaces the previous one; without a loaded map there is nothing to draw on.
     document.addEventListener(ROUTES_EVENT, (event) => {
-      const routes = (event as CustomEvent<{ routes: MapRoute[] }>).detail?.routes ?? [];
+      const detail = (event as CustomEvent<{ routes: MapRoute[]; answer?: string }>).detail;
+      const routes = detail?.routes ?? [];
       const maps = (window as typeof window & { google?: typeof google }).google?.maps;
       if (!panel.map || !maps || routes.length === 0) return;
-      clear?.();
+      drawn?.clear();
+      answer = detail.answer ?? null;
       const tokens = getComputedStyle(root);
       const colors = ['--color-route-1', '--color-route-2', '--color-route-3'].map((name) => tokens.getPropertyValue(name).trim());
-      clear = drawRoutes(maps, panel.map, routes, colors);
+      const drawnFor = answer;
+      drawn = drawRoutes(maps, panel.map, routes, colors, (number) => {
+        drawn?.highlight(number, reducedMotion());
+        if (drawnFor) {
+          const focus: RouteFocus = { answer: drawnFor, number, from: 'map' };
+          document.dispatchEvent(new CustomEvent(FOCUS_EVENT, { detail: focus }));
+        }
+      });
+    });
+    // A click on a card of the answer on the map highlights that route.
+    document.addEventListener(FOCUS_EVENT, (event) => {
+      const focus = (event as CustomEvent<RouteFocus>).detail;
+      if (focus?.from === 'card' && focus.answer === answer) drawn?.highlight(focus.number, reducedMotion());
     });
   }
 </script>

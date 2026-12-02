@@ -339,6 +339,19 @@ select:focus-visible {
 .route-card__line { font-weight: 600; }
 .route-card__towards { color: var(--color-muted); }
 .route-card__evidence-lines { margin: 0.2em 0 0; padding-left: 1.2em; }
+/* [2026-12-02] Cards and map routes point at each other (route-overlay.ts FOCUS_EVENT). Only the cards of
+   the answer on the map are linked. A route clicked on the map flashes its card three times. */
+.route-cards--linked .route-card { cursor: pointer; }
+.route-cards--linked .route-card:hover { background: var(--color-paper-2, rgba(0, 0, 0, 0.03)); }
+.route-cards--linked .route-card:focus-visible { outline: 2px solid var(--route-color); outline-offset: 2px; }
+@keyframes route-card-flash {
+  0%, 40%, 80% { box-shadow: 0 0 0 3px var(--route-color); }
+  20%, 60%, 100% { box-shadow: 0 0 0 0 transparent; }
+}
+.route-card--flash { animation: route-card-flash 1.2s ease-in-out; }
+@media (prefers-reduced-motion: reduce) {
+  .route-card--flash { animation: none; box-shadow: 0 0 0 3px var(--route-color); }
+}
 .chat-message__error { color: var(--color-error); }
 .chat-form { display: flex; gap: var(--space-xs); align-items: flex-end; }
 .chat-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

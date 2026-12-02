@@ -8,7 +8,7 @@ import {
   applyEvent, emptyTurn, historyContent, parseEvents, plainText, recentHistory, statusLine,
   type AssistantTurn, type HistoryTurn, type RouteCard,
 } from './chat-stream';
-import { ROUTES_EVENT } from './route-overlay';
+import { FOCUS_EVENT, ROUTES_EVENT, type RouteFocus } from './route-overlay';
 
 export const CHAT_URL = '/api/chat';
 
@@ -23,6 +23,8 @@ export function startChat(doc: Document, url = CHAT_URL): void {
   const debugList = root.querySelector<HTMLOListElement>('[data-chat-debug-list]');
 
   const history: HistoryTurn[] = [];
+  // The answer whose routes are on the map: only its cards are linked to the map (FOCUS_EVENT).
+  let onMap: string | null = null;
   let controller: AbortController | null = null;
 
   function bubble(role: 'user' | 'assistant', text = ''): HTMLElement {
@@ -42,9 +44,19 @@ export function startChat(doc: Document, url = CHAT_URL): void {
   }
 
   /** One route card. Text only, never innerHTML; the number badge uses the map's colour for that route. */
-  function card(route: RouteCard): HTMLElement {
+  function card(route: RouteCard, answer: string | null): HTMLElement {
     const el = node('section', 'route-card');
     el.dataset.route = String(route.number);
+    // A click (or Enter / Space) shows this route on the map, if the map shows this answer's routes.
+    const focusMap = () => {
+      if (!answer || answer !== onMap) return;
+      const focus: RouteFocus = { answer, number: route.number, from: 'card' };
+      doc.dispatchEvent(new CustomEvent(FOCUS_EVENT, { detail: focus }));
+    };
+    el.addEventListener('click', focusMap);
+    el.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); focusMap(); }
+    });
     const head = node('header', 'route-card__head');
     const badge = node('span', 'route-card__badge', String(route.number));
     head.append(badge, node('span', 'route-card__title', route.title));
@@ -77,11 +89,22 @@ export function startChat(doc: Document, url = CHAT_URL): void {
   }
 
   function render(el: HTMLElement, turn: AssistantTurn, note: string | null) {
-    // Built from text nodes, never innerHTML: the answer is model output.
+    // Built from text nodes, never innerHTML: the answer is model output. The cards are kept across renders.
+    const cards = el.querySelector<HTMLElement>(':scope > .route-cards');
     el.replaceChildren(doc.createTextNode(plainText(turn.text)));
+    if (cards) el.append(cards);
     if (turn.cards) {
-      const list = node('div', 'route-cards');
-      list.append(...turn.cards.routes.map(card));
+      // Rendered once per answer: re-rendering on every streamed delta would drop the cards' listeners
+      // and restart a flash in progress.
+      let list = el.querySelector<HTMLElement>(':scope > .route-cards');
+      if (!list) {
+        list = node('div', 'route-cards');
+        if (turn.requestId) list.dataset.answer = turn.requestId;
+        list.append(...turn.cards.routes.map((route) => card(route, turn.requestId)));
+        el.append(list);
+        // The map event comes just before the cards event: link the cards as soon as they exist.
+        linkCards();
+      }
       el.append(list);
     }
     // Plain for now; the animated thinking indicator comes later (docs/planning, 2026-11-30).
@@ -102,6 +125,31 @@ export function startChat(doc: Document, url = CHAT_URL): void {
     el.dataset.state = turn.reason ?? (note ? 'error' : 'streaming');
     log!.scrollTop = log!.scrollHeight;
   }
+
+  /** Marks which answer's cards are linked to the map, for the pointer cursor and keyboard focus. */
+  function linkCards() {
+    for (const list of log!.querySelectorAll<HTMLElement>('.route-cards')) {
+      const linked = list.dataset.answer === onMap;
+      list.classList.toggle('route-cards--linked', linked);
+      for (const item of list.querySelectorAll<HTMLElement>('.route-card')) {
+        if (linked) { item.tabIndex = 0; item.setAttribute('role', 'button'); }
+        else { item.removeAttribute('tabindex'); item.removeAttribute('role'); }
+      }
+    }
+  }
+
+  /** A route clicked on the map: bring its card into view and flash it. */
+  doc.addEventListener(FOCUS_EVENT, (event) => {
+    const focus = (event as CustomEvent<RouteFocus>).detail;
+    if (focus?.from !== 'map') return;
+    const target = log.querySelector<HTMLElement>(
+      `.route-cards[data-answer="${CSS.escape(focus.answer)}"] .route-card[data-route="${focus.number}"]`);
+    if (!target) return;
+    target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    target.classList.remove('route-card--flash');
+    void target.offsetWidth; // restart the animation on a second click
+    target.classList.add('route-card--flash');
+  });
 
   function busy(on: boolean) {
     input!.disabled = on;
@@ -139,7 +187,11 @@ export function startChat(doc: Document, url = CHAT_URL): void {
         for (const event of parsed.events) {
           turn = applyEvent(turn, event);
           // Route geometry is for the map panel, which listens on the document (route-overlay.ts).
-          if (event.event === 'map') doc.dispatchEvent(new CustomEvent(ROUTES_EVENT, { detail: event.data }));
+          if (event.event === 'map') {
+            onMap = turn.requestId;
+            linkCards();
+            doc.dispatchEvent(new CustomEvent(ROUTES_EVENT, { detail: { ...event.data, answer: turn.requestId } }));
+          }
           if (event.event === 'delta' && firstTextAt === null) firstTextAt = performance.now();
         }
         render(answer, turn, null);
