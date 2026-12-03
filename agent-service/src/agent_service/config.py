@@ -7,6 +7,8 @@ instead of answering every request with an error, or with a guessed default.
 import os
 from dataclasses import dataclass
 
+from agent_service.telemetry import LANGFUSE_US
+
 EXPERIENTIAL_BASE_URL = "https://api.experientiallabs.ai/v1"
 # [2026-11-29] The scope router calls Google's Decisions API directly, after
 # Experiential withdrew clef:free and then charged for clef-flash (ADR 0001).
@@ -27,6 +29,19 @@ def _required(name: str) -> str:
     return value
 
 
+def _tracing() -> dict:
+    public = os.environ.get("LANGFUSE_PUBLIC_KEY", "").strip()
+    secret = os.environ.get("LANGFUSE_SECRET_KEY", "").strip()
+    if bool(public) != bool(secret):
+        raise ConfigError("set both LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY, or neither")
+    return {
+        "langfuse_public_key": public,
+        "langfuse_secret_key": secret,
+        "langfuse_base_url": os.environ.get("LANGFUSE_BASE_URL", LANGFUSE_US),
+        "trace_environment": os.environ.get("TRACE_ENVIRONMENT", "local"),
+    }
+
+
 @dataclass(frozen=True)
 class Settings:
     gemini_api_key: str
@@ -45,6 +60,17 @@ class Settings:
     google_maps_api_key: str = ""
     delay_snapshot_path: str = ""
     explabs_api_key: str = ""
+    # Tracing [2026-12-03]: optional as a pair. Both keys set -> spans go to Langfuse;
+    # neither -> no tracing, said in the startup log and /healthz; one alone is a
+    # mistake and stops startup (M1).
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_base_url: str = LANGFUSE_US
+    trace_environment: str = "local"
+
+    @property
+    def tracing(self) -> bool:
+        return bool(self.langfuse_public_key)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -71,4 +97,5 @@ class Settings:
             google_maps_api_key=_required("GOOGLE_MAPS_API_KEY"),
             delay_snapshot_path=os.environ.get("DELAY_SNAPSHOT_PATH", "data/delay_snapshot.json"),
             explabs_api_key=_required("EXPLABS_API_KEY") if llm_free_model else "",
+            **_tracing(),
         )

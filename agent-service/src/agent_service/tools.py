@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from agent_service import cards
+from agent_service import cards, telemetry
 from agent_service.delay_snapshot import DelaySnapshot
 from agent_service.routes_client import RoutesClient, RoutesError
 from agent_service.trip_plan import VANCOUVER, build_result, map_display
@@ -222,9 +222,16 @@ class ToolSession:
             "depart_at": args.depart_at,
         }
         try:
-            google = await self.tools.routes.transit(
-                args.origin, args.destination, None if args.depart_at is None else depart
-            )
+            # The Google call's span holds a summary only: status, route count, how the
+            # places resolved. Never the body, the geometry or the key (Google's terms;
+            # telemetry.py).
+            with telemetry.TRACER.start_as_current_span("google routes") as span:
+                telemetry.mark(span, "span", {"transit.depart_at_sent": args.depart_at})
+                google = await self.tools.routes.transit(
+                    args.origin, args.destination, None if args.depart_at is None else depart
+                )
+                span.set_attribute("transit.routes_returned", len(google.get("routes") or []))
+                span.set_attribute("transit.places", telemetry.text(geocoding(google)))
         except RoutesError as error:
             return _with(_error("error", f"route search failed ({error.reason})"), outcome_args)
         except Exception:  # noqa: BLE001 - a bug must reach the model as a failure, not a hang
@@ -239,7 +246,22 @@ class ToolSession:
                 "fuller name or address",
             )
             return _with(outcome, {**outcome_args, "places": places})
-        result = build_result(google, self.tools.snapshot)
+        with telemetry.TRACER.start_as_current_span("snapshot lookup") as span:
+            result = build_result(google, self.tools.snapshot)
+            telemetry.mark(
+                span,
+                "span",
+                {
+                    "transit.data_as_of": self.tools.snapshot.data_as_of,
+                    "transit.result_status": result.status,
+                    # Each leg's match against the snapshot: ok, insufficient, unmatched.
+                    "transit.leg_delay_status": [
+                        [r.number, leg.line or leg.line_name, leg.delay.status]
+                        for r in result.routes
+                        for leg in r.legs
+                    ],
+                },
+            )
         # [2026-12-02] The model reads a view with no figures in it; the figures go to
         # the user as code-written route cards (cards.py).
         payload = cards.model_view(result, self.lang)

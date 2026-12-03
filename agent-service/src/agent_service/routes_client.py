@@ -15,6 +15,7 @@ import re
 from datetime import UTC, datetime
 
 import httpx
+from opentelemetry import trace
 
 URL = "https://routes.googleapis.com/directions/v2:computeRoutes"
 FIELD_MASK = ",".join(
@@ -84,6 +85,8 @@ class RoutesClient:
             except (httpx.ConnectError, httpx.HTTPStatusError) as error:
                 if isinstance(error, httpx.HTTPStatusError) and error.response.status_code < 500:
                     raise
+                # On the caller's span (tools.py "google routes"); a no-op without tracing.
+                trace.get_current_span().set_attribute("transit.retried", type(error).__name__)
                 return await self._post(body)
         except httpx.HTTPStatusError as error:
             raise RoutesError(_describe(error.response)) from None

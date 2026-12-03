@@ -39,6 +39,7 @@ from importlib.resources import files
 
 import httpx
 
+from agent_service import telemetry
 from agent_service.config import GEMINI_BASE_URL, Settings
 
 log = logging.getLogger("agent_service.router")
@@ -109,22 +110,49 @@ class ScopeRouter:
         self._question = question or ScopeQuestion.load()
 
     async def classify(self, message: str) -> RouterDecision:
-        """A model decision, or RouterUnavailable. Never a default decision."""
+        """A model decision, or RouterUnavailable. Never a default decision.
+        Traced as a generation (telemetry.py), so its tokens count in the trace (M13)."""
+        with telemetry.TRACER.start_as_current_span("router") as span:
+            decision = await self._classify(message, span)
+            telemetry.io(
+                span,
+                output={
+                    "in_scope": decision.in_scope,
+                    "choice": decision.choice,
+                    "p_in_scope": decision.p_in_scope,
+                    "probabilities": decision.probabilities,
+                },
+            )
+            return decision
+
+    async def _classify(self, message: str, span) -> RouterDecision:
         started = time.monotonic()
         body = request_body(self._question, self._settings.router_model, message)
+        telemetry.mark(
+            span,
+            "llm",
+            {"gen_ai.provider.name": "gemini", "gen_ai.request.model": body["model"]},
+        )
+        telemetry.io(span, input=body)
         try:
             try:
-                intent = await self._ask(body)
+                answer = await self._ask(body)
             except (httpx.ConnectError, httpx.HTTPStatusError) as error:
                 if not _retryable(error):
                     raise
                 log.warning("scope router retrying once: %s", _describe(error))
-                intent = await self._ask(body)
+                span.set_attribute("transit.retried", _describe(error))
+                answer = await self._ask(body)
+            telemetry.usage(span, answer.get("usage", {}).get("total_input_tokens"), 0)
+            intent = answer["answers"]["intent"]
             probabilities = {k: float(v) for k, v in intent["probabilities"].items()}
             if set(probabilities) != self._question.options:
                 raise RouterContractError("answer options differ from the question's")
         except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
             reason = _describe(error)
+            # A RouterUnavailable leaving the span marks it failed (OTel records the
+            # exception); a safety block is an answer, so it is only noted.
+            span.set_attribute("transit.router_error", reason)
             if reason == "HTTP 400 safety":
                 log.warning("scope router: message blocked by the model's safety filter")
                 return RouterDecision(
@@ -158,7 +186,7 @@ class ScopeRouter:
             timeout=self._settings.router_timeout_s,
         )
         response.raise_for_status()
-        return response.json()["answers"]["intent"]
+        return response.json()
 
 
 def _retryable(error: httpx.HTTPError) -> bool:

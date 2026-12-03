@@ -20,6 +20,8 @@ cd agent-service && uv sync && uv run pytest -q
 #   default is data/delay_snapshot.json)
 #   optional: SCOPE_THRESHOLD, ROUTER_TIMEOUT_S, ROUTER_MODEL;
 #   LLM_FREE_MODEL with EXPLABS_API_KEY for an Experiential tier ahead of SiliconFlow
+#   tracing (optional, both or neither): LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY;
+#   LANGFUSE_BASE_URL (default the US region), TRACE_ENVIRONMENT (default local)
 # `op run` resolves them for this process only (Touch ID); --app-dir src is needed because
 # macOS hides the editable-install .pth under ~/Documents and Python 3.12.2+ skips it.
 op run --env-file .env -- uv run uvicorn --app-dir src agent_service.app:create_app --factory --port 8000
@@ -30,6 +32,29 @@ curl -N localhost:8000/api/chat -H 'content-type: application/json' \
 `POST /api/chat` streams typed server-sent events: `meta`, `router`, `provider`,
 `delta`..., `usage`, then `error` on failure, and always `done` last
 (`src/agent_service/app.py`).
+
+## Tracing
+
+With the two Langfuse keys set, every request leaves one trace, exported with
+OpenTelemetry over OTLP (`src/agent_service/telemetry.py`; the code uses the
+OTel API only, Langfuse is the exporter's endpoint). A trace is a tree:
+
+```
+chat (agent)                 user message, final answer, end reason, request id
+├─ router (generation)       Gemini Decisions request and answer, input tokens
+├─ llm turn 1 (generation)   full messages sent, tools offered, output, tokens, model
+├─ tool plan_trip (tool)     arguments, status, the model's view, the cards
+│  ├─ google routes          status, route count, place resolution, retries
+│  └─ snapshot lookup        each leg's match against the snapshot, data date
+└─ llm turn 2 (generation)
+```
+
+Never in a span: the Routes response body, route geometry or any header (Google's
+terms limit storing its content; the keys travel in headers), tested in
+`tests/test_telemetry.py`. Traces are business data held by a third party; the
+Langfuse project keeps them 30 days. Find a request by `transit.request_id`, the
+id in the log line and the debug drawer. Eval runs are traced as environment
+`eval`, and each result row has its request id.
 
 ## Scope router
 
