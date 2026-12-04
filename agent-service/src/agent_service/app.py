@@ -31,16 +31,17 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime
 from typing import Literal
 
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
+from opentelemetry import trace
 from pydantic import BaseModel, Field
 
-from agent_service import agent_loop, delay_snapshot, replies
+from agent_service import agent_loop, delay_snapshot, replies, telemetry
 from agent_service.agent_loop import ToolFinished, ToolStarted
 from agent_service.config import Settings
 from agent_service.llm import (
@@ -91,21 +92,47 @@ def create_app(router=None, chat=None, tools=None) -> FastAPI:
         if not logging.getLogger().handlers:
             logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
         settings = Settings.from_env()  # fails startup on a missing key (M1)
-        async with httpx.AsyncClient() as client:
-            # A missing or malformed snapshot stops startup too (delay_snapshot.py).
-            snapshot = await delay_snapshot.fetch(settings.delay_snapshot_path, client)
-            log.info(
-                "delay snapshot loaded from %s: data_as_of %s, generated %s",
-                settings.delay_snapshot_path,
-                snapshot.data_as_of,
-                snapshot.generated_at_utc,
+        provider = None
+        if settings.tracing:
+            provider = telemetry.setup(
+                settings.langfuse_public_key,
+                settings.langfuse_secret_key,
+                settings.langfuse_base_url,
+                settings.trace_environment,
             )
-            app.state.router = ScopeRouter(settings, client)
-            app.state.chat = FallbackChat.from_settings(settings)
-            app.state.tools = Tools(snapshot, RoutesClient(client, settings.google_maps_api_key))
-            yield
+        else:
+            log.warning("tracing off: LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are not set")
+        app.state.tracing = settings.tracing
+        try:
+            async with httpx.AsyncClient() as client:
+                # A missing or malformed snapshot stops startup too (delay_snapshot.py).
+                snapshot = await delay_snapshot.fetch(settings.delay_snapshot_path, client)
+                log.info(
+                    "delay snapshot loaded from %s: data_as_of %s, generated %s",
+                    settings.delay_snapshot_path,
+                    snapshot.data_as_of,
+                    snapshot.generated_at_utc,
+                )
+                app.state.router = ScopeRouter(settings, client)
+                app.state.chat = FallbackChat.from_settings(settings)
+                app.state.tools = Tools(
+                    snapshot, RoutesClient(client, settings.google_maps_api_key)
+                )
+                yield
+        finally:
+            # Sends the spans still queued; without it the last requests' traces are lost.
+            if provider is not None:
+                provider.shutdown()
 
-    app = FastAPI(title="Transit agent-service", lifespan=lifespan)
+    # FastAPI's own spans are off [2026-12-03]: with them, the trace's root would be
+    # an HTTP span without input or output, and Langfuse shows a trace's input and
+    # output from its root. The chat span (answer below) is the root and covers the
+    # whole stream.
+    app = FastAPI(
+        title="Transit agent-service",
+        lifespan=lifespan,
+        telemetry={"tracing": False, "metrics": False, "logs": False},
+    )
 
     @app.get("/healthz")
     async def healthz():
@@ -116,6 +143,7 @@ def create_app(router=None, chat=None, tools=None) -> FastAPI:
             return {"status": "ok"}
         return {
             "status": "ok",
+            "tracing": getattr(app.state, "tracing", False),
             "data_as_of": snapshot.data_as_of,
             "snapshot_generated_at_utc": snapshot.generated_at_utc,
         }
@@ -139,28 +167,59 @@ async def answer(router, chat, tools, body: ChatRequest) -> AsyncIterator[str]:
     lang = replies.language(body.message)
     summary: dict = {"request_id": request_id, "lang": lang}
     reason = "error"
+    finished = False
+    # The trace's root: open for the whole stream, ended in finally whatever happens
+    # (M11). The request id ties the trace to the log line and the debug drawer.
+    root = telemetry.start(
+        "chat",
+        "agent",
+        attributes={
+            "transit.request_id": request_id,
+            "transit.lang": lang,
+            "transit.history_messages": len(body.history),
+        },
+    )
+    telemetry.io(root, input=body.message)
+    summary["trace"] = root
     try:
         yield sse("meta", {"request_id": request_id})
         async for chunk in _answer_events(router, chat, tools, body, lang, summary):
             yield chunk
         reason = summary.get("reason", "error")
+        finished = True
     except Exception:
         # A bug, not a provider failure: still end the stream properly (M1), and keep
         # the traceback in the log, not in the client's event.
+        finished = True
         log.exception("chat request %s failed", request_id)
         yield sse("error", {"code": "internal", "message": replies.UNAVAILABLE[lang]})
     finally:
         # Also runs when the client closes the stream (the generator is closed), so
-        # every request leaves exactly one summary line.
+        # every request leaves exactly one summary line and one finished trace.
+        summary.pop("trace", None)
+        answer_text = summary.pop("answer", "")
+        failure = summary.get("failure")
         summary.update(reason=reason, ms=round((time.monotonic() - started) * 1000))
         log.info(json.dumps(summary, ensure_ascii=False, default=str))
+        telemetry.io(root, output=answer_text)
+        # The trace says how the request ended: answered, out of scope, failed, or
+        # cancelled by the client (the stream closed before it finished).
+        root.set_attribute("transit.reason", reason if finished else "cancelled")
+        if failure or (finished and reason == "error"):
+            telemetry.fail(root, failure or "internal error")
+        root.end()
     yield sse("done", {"reason": reason})
 
 
 async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summary: dict):
+    root = summary.get("trace")
     try:
-        decision = await router.classify(body.message)
+        # A plain await, so the root can be the current span while it runs: the
+        # router's own span (router.py) becomes its child.
+        with trace.use_span(root, end_on_exit=False) if root is not None else nullcontext():
+            decision = await router.classify(body.message)
     except RouterUnavailable as error:
+        summary["failure"] = "router_unavailable"
         latency_ms = round(error.latency_s * 1000)
         summary["router"] = {"source": "unavailable", "error": error.reason, "ms": latency_ms}
         yield sse(
@@ -192,6 +251,7 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
         },
     )
     if not decision.in_scope:
+        summary["answer"] = replies.OUT_OF_SCOPE[lang]
         yield sse("delta", {"text": replies.OUT_OF_SCOPE[lang]})
         summary["reason"] = "out_of_scope"
         return
@@ -210,7 +270,8 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
         {"role": "user", "content": body.message},
     ]
     try:
-        async for event in agent_loop.run(chat, session, schemas, messages):
+        parent = telemetry.context_of(root) if root is not None else None
+        async for event in agent_loop.run(chat, session, schemas, messages, parent=parent):
             if isinstance(event, ToolStarted):
                 yield sse("tool", {"phase": "start", "id": event.id, "name": event.name})
             elif isinstance(event, ToolFinished):
@@ -243,6 +304,7 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
                     },
                 )
             elif isinstance(event, TextDelta):
+                summary["answer"] = summary.get("answer", "") + event.text
                 yield sse("delta", {"text": event.text})
             elif isinstance(event, Usage):
                 summary["tokens"] = [event.input_tokens, event.output_tokens]
@@ -252,8 +314,10 @@ async def _answer_events(router, chat, tools, body: ChatRequest, lang: str, summ
                 )
         summary["reason"] = "answered"
     except LLMUnavailable as error:
+        summary["failure"] = "llm_unavailable"
         summary["llm_error"] = error.attempts
         yield sse("error", {"code": "llm_unavailable", "message": replies.UNAVAILABLE[lang]})
     except LLMStreamInterrupted as error:
+        summary["failure"] = "interrupted"
         summary["llm_error"] = str(error)
         yield sse("error", {"code": "interrupted", "message": replies.INTERRUPTED[lang]})

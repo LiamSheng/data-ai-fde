@@ -40,7 +40,7 @@ sys.path.insert(0, str(HERE))
 import answer_checks as checks  # noqa: E402
 from answer_fixtures import FIXTURES, NOW, snapshot  # noqa: E402
 
-from agent_service import cards  # noqa: E402
+from agent_service import cards, telemetry  # noqa: E402
 from agent_service.app import create_app  # noqa: E402
 from agent_service.config import Settings  # noqa: E402
 from agent_service.llm import FallbackChat  # noqa: E402
@@ -158,6 +158,8 @@ async def run_case(inner_chat, case: dict) -> dict:
         "tool_results": tools.seen,
         "google_calls": routes.calls,
         "provider": next((d for name, d in events if name == "provider"), None),
+        # The trace's request id: find this run in Langfuse (transit.request_id).
+        "request_id": next((d["request_id"] for name, d in events if name == "meta"), None),
         "system_prompt_sha256": prompt_hash(chat.requests),
         "requests": chat.requests,
     }
@@ -204,7 +206,18 @@ async def main():
     cases = yaml.safe_load((HERE / "answer_cases.yaml").read_text())["cases"]
     if args.case:
         cases = [c for c in cases if c["id"] == args.case]
-    chat = FallbackChat.from_settings(Settings.from_env())
+    settings = Settings.from_env()
+    chat = FallbackChat.from_settings(settings)
+    # Eval runs are traced too, in their own environment, so they can be told apart
+    # from real requests and their failures picked out later (telemetry.py).
+    provider = None
+    if settings.tracing:
+        provider = telemetry.setup(
+            settings.langfuse_public_key,
+            settings.langfuse_secret_key,
+            settings.langfuse_base_url,
+            "eval",
+        )
     version = code_version()
     if version["dirty"]:
         print("warning: agent-service has uncommitted changes; rows record the commit only")
@@ -234,6 +247,8 @@ async def main():
                 for check, problems in failed.items():
                     for problem in problems:
                         print(f"     {check}: {problem}")
+    if provider is not None:
+        provider.shutdown()  # sends the spans still queued
     print(f"\nResults: {out}")
     for check, (passed, seen) in totals.items():
         print(f"  {check:<11} {passed}/{seen}")
