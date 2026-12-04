@@ -83,6 +83,7 @@ def test_the_winner_check_judges_the_route_the_claim_is_about():
     assert checks.check_named_winner("想换乘更从容的话选路线 2，赶时间选路线 1。", 2) == []
     # 2026-12-02 false positives: the route is named in another clause of the sentence.
     assert checks.check_named_winner("Take Route 2: it has the most slack at its change.", 2) == []
+    assert checks.check_named_winner("Route 2 gives you the most transfer slack of the two.", 2) == []
     assert checks.check_named_winner("路线 2 在 Metrotown Station 换乘，换乘余裕最充裕。", 2) == []
     assert checks.check_named_winner("Route 1 gives you the most time to transfer.", 2)
     assert checks.check_named_winner("Both routes work.", 2)  # no claim at all

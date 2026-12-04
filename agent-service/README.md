@@ -56,6 +56,13 @@ Langfuse project keeps them 30 days. Find a request by `transit.request_id`, the
 id in the log line and the debug drawer. Eval runs are traced as environment
 `eval`, and each result row has its request id.
 
+To query traces from a script, use `GET /api/public/v2/observations` with
+`fields=core,basic,usage,io,metadata,model` (input, output, tokens and the
+`transit.*` attributes come only with those fields); the v1 `traces` and
+`observations` endpoints answer 410 since Langfuse Cloud retired them on
+2026-11-16. Costs need the model's prices in the Langfuse project settings:
+Gemini's are built in, the SiliconFlow model's are not.
+
 ## Scope router
 
 Each message is first classified by a decision model: Gemini Decision 1 through

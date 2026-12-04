@@ -113,7 +113,8 @@ def check_plain_text(answer: str) -> list[str]:
 
 # [2026-12-02] With two routes "more room" is the claim too ("想换乘更从容的话选路线 2").
 _SUPERLATIVE = re.compile(
-    r"(?:most|more) (?:time|room|slack|buffer)|roomi|"
+    # Up to two words between: "the most transfer slack" (2026-12-03 false positive).
+    r"(?:most|more) (?:\w+ ){0,2}(?:time|room|slack|buffer)|roomi|"
     r"最充裕|最宽裕|余量最|时间最多|最从容|更从容|更充裕|更宽裕|余量更",
     re.IGNORECASE,
 )
