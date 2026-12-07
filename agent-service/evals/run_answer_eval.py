@@ -19,6 +19,10 @@ be reproduced and the prompt will change: the git commit (and whether the workin
 tree had changes), a hash of the system prompt, and every request sent to the
 model -- the full message list, so a failing input can be replayed exactly. All
 of it is fixture data; no key or Google content is in it.
+
+[2026-12-07] With tracing on, each run's checks are also written to its Langfuse
+trace as scores (langfuse_scores.py), after the spans are sent. A failed post is
+printed and does not change the result.
 """
 
 import argparse
@@ -38,6 +42,7 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "src"))
 sys.path.insert(0, str(HERE))
 import answer_checks as checks  # noqa: E402
+import langfuse_scores  # noqa: E402
 from answer_fixtures import FIXTURES, NOW, snapshot  # noqa: E402
 
 from agent_service import cards, telemetry  # noqa: E402
@@ -160,6 +165,8 @@ async def run_case(inner_chat, case: dict) -> dict:
         "provider": next((d for name, d in events if name == "provider"), None),
         # The trace's request id: find this run in Langfuse (transit.request_id).
         "request_id": next((d["request_id"] for name, d in events if name == "meta"), None),
+        # Null when tracing is off; then no scores are written.
+        "trace_id": next((d.get("trace_id") for name, d in events if name == "meta"), None),
         "system_prompt_sha256": prompt_hash(chat.requests),
         "requests": chat.requests,
     }
@@ -226,12 +233,22 @@ async def main():
     out = out_dir / ("answer-" + datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + ".jsonl")
 
     totals: dict[str, list[int]] = {}
+    scores: list[dict] = []
     with out.open("w") as sink:
         for case in cases:
             for n in range(args.repeat):
                 run = await run_case(chat, case)
                 graded = grade(case, run)
                 failed = {k: v for k, v in graded.items() if v}
+                if provider is not None and run["trace_id"]:
+                    scores += langfuse_scores.bodies(
+                        run["trace_id"],
+                        graded,
+                        case_id=case["id"],
+                        run=n,
+                        version=version,
+                        prompt_sha256=run["system_prompt_sha256"],
+                    )
                 for check, problems in graded.items():
                     passed, seen = totals.setdefault(check, [0, 0])
                     totals[check] = [passed + (not problems), seen + 1]
@@ -249,6 +266,18 @@ async def main():
                         print(f"     {check}: {problem}")
     if provider is not None:
         provider.shutdown()  # sends the spans still queued
+        if scores:
+            async with httpx.AsyncClient() as client:
+                problems = await langfuse_scores.post(
+                    client,
+                    settings.langfuse_base_url,
+                    settings.langfuse_public_key,
+                    settings.langfuse_secret_key,
+                    scores,
+                )
+            print(f"\nLangfuse scores: {len(scores) - len(problems)}/{len(scores)} written")
+            for line in problems[:10]:
+                print(f"     not written: {line}")
     print(f"\nResults: {out}")
     for check, (passed, seen) in totals.items():
         print(f"  {check:<11} {passed}/{seen}")
