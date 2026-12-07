@@ -1,7 +1,8 @@
 """HTTP API: POST /api/chat streams one answer as typed server-sent events (M11).
 
 Event order for one request:
-  meta      {request_id}                      first, so a client can report it
+  meta      {request_id, trace_id}            first, so a client can report it;
+            trace_id is null when tracing is off [2026-12-07]
   router    {in_scope, p_in_scope, choice, source, latency_ms, error}
             source "decision", or "unavailable" (then in_scope is null and error set)
   provider  {name, model, skipped}            when the LLM is called; once per model turn
@@ -182,7 +183,10 @@ async def answer(router, chat, tools, body: ChatRequest) -> AsyncIterator[str]:
     telemetry.io(root, input=body.message)
     summary["trace"] = root
     try:
-        yield sse("meta", {"request_id": request_id})
+        # The trace id lets a caller attach results to this trace afterwards (the
+        # answer eval writes its checks as Langfuse scores).
+        meta = {"request_id": request_id, "trace_id": telemetry.trace_id(root)}
+        yield sse("meta", meta)
         async for chunk in _answer_events(router, chat, tools, body, lang, summary):
             yield chunk
         reason = summary.get("reason", "error")

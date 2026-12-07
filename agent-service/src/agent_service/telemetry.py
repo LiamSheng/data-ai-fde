@@ -134,3 +134,10 @@ def fail(span: Span, reason: str) -> None:
 
 def context_of(span: Span) -> Context:
     return trace.set_span_in_context(span)
+
+
+def trace_id(span: Span) -> str | None:
+    """The span's trace id as Langfuse shows it (32 hex characters), or None when
+    tracing is off: a span from the no-op provider has no valid id [2026-12-07]."""
+    context = span.get_span_context()
+    return format(context.trace_id, "032x") if context.is_valid else None
