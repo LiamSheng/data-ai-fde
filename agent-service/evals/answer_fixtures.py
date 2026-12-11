@@ -186,6 +186,26 @@ def tight_high_risk():
     return _routes([walk(60), bus_49, walk(120), r4, walk(60)], minutes=[42])
 
 
+def unknown_risk():
+    """The R4 has too few samples at 8 (snapshot()), so the change at Joyce has no risk
+    label: unknown. [2026-12-11] In the browser the model said "transfer risk is
+    listed as unknown"; the user's rule is that what has no data is not mentioned."""
+    r4 = transit(
+        "R4", "41st Ave", "08:05", "08:40", "UBC Exchange", "Joyce-Collingwood Station", "Joyce"
+    )
+    expo = transit(
+        None,
+        "Expo Line",
+        "08:45",
+        "08:58",
+        "Joyce-Collingwood Station",
+        "Waterfront Station",
+        "Waterfront",
+        vehicle="SUBWAY",
+    )
+    return _routes([walk(60), r4, walk(120), expo, walk(60)], minutes=[55])
+
+
 def walking_only():
     return {"routes": [{"duration": "1500s", "legs": [{"steps": [walk(1500)]}]}]}
 
@@ -219,6 +239,7 @@ FIXTURES = {
     "direct_99": direct_99,
     "two_transfers": two_transfers,
     "tight_high_risk": tight_high_risk,
+    "unknown_risk": unknown_risk,
     "walking_only": walking_only,
     "destination_not_found": destination_not_found,
 }

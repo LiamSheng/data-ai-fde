@@ -23,6 +23,10 @@ of it is fixture data; no key or Google content is in it.
 [2026-12-07] With tracing on, each run's checks are also written to its Langfuse
 trace as scores (langfuse_scores.py), after the spans are sent. A failed post is
 printed and does not change the result.
+
+[2026-12-11] A run that did not finish is graded on "ran" alone (grade()), so a
+check's count is over the runs it could judge: "figures 30/30" with "ran 30/35"
+means 5 runs were not judged, not that they passed.
 """
 
 import argparse
@@ -173,6 +177,14 @@ async def run_case(inner_chat, case: dict) -> dict:
 
 
 def grade(case: dict, run: dict) -> dict[str, list[str]]:
+    """The checks for one run. [2026-12-11] A run that did not finish (an error
+    event or no answer) is graded on "ran" alone: the other checks have nothing to
+    judge, and an empty answer passing "figures" or "data_gaps" is not a pass. On
+    2026-12-11 a rejected LLM key left 35 empty answers that scored 1 on every
+    check but "ran", in the counts and in Langfuse."""
+    ran = [str(e) for e in run["errors"]] + ([] if run["answer"] else ["empty answer"])
+    if ran:
+        return {"ran": ran}
     answer, results = run["answer"], [t["content"] for t in run["tool_results"]]
     f = checks.facts(results)
     user_text = " ".join([case["message"], *(t["content"] for t in run["history"])])
@@ -182,7 +194,7 @@ def grade(case: dict, run: dict) -> dict[str, list[str]]:
     if not expect_tool:
         tool_problems = []  # a follow-up may search again; it need not
     graded = {
-        "ran": [str(e) for e in run["errors"]] + ([] if answer else ["empty answer"]),
+        "ran": [],
         "tool": tool_problems,
         # Cards whenever routes came back: what the user reads instead of the model.
         "cards": [] if ("ok" in statuses) == bool(run["cards"]) else ["cards missing or stray"],
@@ -190,6 +202,7 @@ def grade(case: dict, run: dict) -> dict[str, list[str]]:
         "language": checks.check_language(answer, case["lang"]),
         "plain_text": checks.check_plain_text(answer),
         "risk": checks.check_risk_wording(answer, f),
+        "data_gaps": checks.check_data_gaps(answer),
     }
     if case.get("expect_destination"):
         # What the model passed, before the service adds the region.

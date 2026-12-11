@@ -10,7 +10,8 @@ code writes them (M5) and the model only recommends (prompts.py).
 One module renders three views of one TripResult, so they cannot disagree (M2):
 - cards(): what the chat shows, one card per route;
 - model_view(): what the model reads -- route numbers, lines, stations, risk
-  labels and the comparison winners, and no figure it could misquote;
+  labels and the comparison winners, and no figure it could misquote; no
+  "unknown" label either, which the model would otherwise mention;
 - history_text(): what the next request carries of this answer, so "where do I
   change on route 2" can be answered; stations and lines only, no figures.
 """
@@ -251,8 +252,13 @@ def model_view(result: TripResult, lang: str = "en") -> dict:
             "board_at": stop_name(r.legs[0].board.stop, lang),
             "transfer_at": [stop_name(leg.board.stop, lang) for leg in r.legs[1:]],
             "alight_at": stop_name(r.legs[-1].alight.stop, lang),
+            # [2026-12-11] Unknown labels are left out, as on the cards: given
+            # "risk": "unknown", the model said "transfer risk is listed as unknown"
+            # (browser), against the rule that what has no data is not mentioned.
             "transfer_risks": [
-                {"at": stop_name(t.at, lang), "risk": t.risk} for t in r.transfer_risks
+                {"at": stop_name(t.at, lang), "risk": t.risk}
+                for t in r.transfer_risks
+                if t.risk != "unknown"
             ],
         }
         for r in result.routes
