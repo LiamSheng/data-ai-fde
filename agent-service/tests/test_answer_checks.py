@@ -136,3 +136,24 @@ def test_the_eval_records_every_request_and_the_prompt_version():
     ]
     assert runner.prompt_hash(chat.requests) == runner.prompt_hash(chat.requests)
     assert runner.code_version()["commit"]
+
+
+def test_talk_of_missing_data_fails_and_ordinary_answers_pass():
+    """2026-12-11 browser answer: "transfer risk is listed as unknown"."""
+    for bad in (
+        "Take Route 1; the transfer risk at Joyce-Collingwood Station is listed as unknown.",
+        "There is no delay data for the R4, so the change is hard to judge.",
+        "We have not enough reliable data for that connection.",
+        "路线 1 在 Joyce-Collingwood Station 换乘，换乘风险未知。",
+        "R4 的数据不足，无法评估换乘风险。",
+        "这段没有延误数据。",
+    ):
+        assert checks.check_data_gaps(bad), bad
+    for good in (
+        GOOD,
+        "Take Route 1: the R4 to Joyce-Collingwood Station, then the Expo Line to Waterfront.",
+        "路线 1：坐 R4 到 Joyce-Collingwood Station，再换 Expo Line 到 Waterfront Station。",
+        "I can't check live arrivals or current alerts.",
+        "I couldn't find Blorp Plaza. Could you give a fuller name or address?",
+    ):
+        assert checks.check_data_gaps(good) == [], good

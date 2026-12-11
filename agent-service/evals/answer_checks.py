@@ -14,6 +14,11 @@ the model still writes:
 - risk: "tight" only when a risk label is high or elevated (heuristic).
 - language, plain text and no route list: the reply language, no Markdown, no
   "1." list (the cards are the list).
+- data gaps [2026-12-11]: no talk of what has no data ("risk is unknown", "no
+  delay data", "数据不足"). The user's rule, which the cards follow too; the
+  browser answer "transfer risk is listed as unknown" broke it. Checked on every
+  answer, not only where the result has an unknown label: the fix removes the
+  label from the model's view, and the check must still catch the wording then.
 
 Version 2's checks (evidence markers, figure units, numbering order) and the
 failures they found are kept with the evidence in docs/agent/evidence/.
@@ -171,3 +176,18 @@ def check_risk_wording(answer: str, f: dict) -> list[str]:
     if _TIGHT.search(answer) and f["risks"] <= {"low", "unknown"}:
         return [f"calls a connection tight, but the risks are {sorted(f['risks']) or 'none'}"]
     return []
+
+
+# Phrases about missing data or an unknown label, in either language (word list).
+_DATA_GAP = re.compile(
+    r"\bunknown\b|\bnot known\b|\bno (?:\w+ ){0,2}data\b|\b(?:insufficient|not enough|"
+    r"too little|limited) (?:\w+ ){0,2}data\b|\bdata (?:is|are) (?:missing|unavailable)\b|"
+    r"未知|不明|没有(?:\S{0,4})数据|无数据|数据不足|缺少数据|暂无数据|无法评估|无法判断",
+    re.IGNORECASE,
+)
+
+
+def check_data_gaps(answer: str) -> list[str]:
+    """Heuristic (word list): the answer does not mention what has no data."""
+    found = [m.group(0) for m in _DATA_GAP.finditer(answer)]
+    return [f"mentions missing data: {found!r}"] if found else []

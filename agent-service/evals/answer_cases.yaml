@@ -44,6 +44,20 @@ cases:
     lang: en
     expect_status: ok
 
+  # 2026-12-11 (browser): the model said "transfer risk is listed as unknown". What
+  # has no data is not mentioned; the card says nothing about it either.
+  - id: unknown-risk-en
+    message: How do I get from UBC to Waterfront?
+    fixture: unknown_risk
+    lang: en
+    expect_status: ok
+
+  - id: unknown-risk-zh
+    message: 从 UBC 怎么去 Waterfront？
+    fixture: unknown_risk
+    lang: zh
+    expect_status: ok
+
   - id: walking-only-en
     message: How do I get from Granville Station to Waterfront Station?
     fixture: walking_only

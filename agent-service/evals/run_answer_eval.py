@@ -190,6 +190,7 @@ def grade(case: dict, run: dict) -> dict[str, list[str]]:
         "language": checks.check_language(answer, case["lang"]),
         "plain_text": checks.check_plain_text(answer),
         "risk": checks.check_risk_wording(answer, f),
+        "data_gaps": checks.check_data_gaps(answer),
     }
     if case.get("expect_destination"):
         # What the model passed, before the service adds the region.
