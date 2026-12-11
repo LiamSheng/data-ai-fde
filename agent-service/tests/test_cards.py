@@ -129,3 +129,22 @@ def test_the_model_and_the_history_see_no_figure(fixture):
 def test_the_history_names_lines_and_stations_for_follow_ups():
     text = cards.history_text(result("two_transfers"), "zh")
     assert "路线 2：Expo Line，在 Waterfront Station 上车，在 Metrotown Station 换乘 049" in text
+
+
+def test_an_unknown_risk_is_not_in_the_model_view_or_on_the_card():
+    """2026-12-11 browser: given "risk": "unknown", the model said "transfer risk is
+    listed as unknown". What has no data is not mentioned, so neither carries it;
+    the change itself still shows."""
+    r = result("unknown_risk")
+    assert r.routes[0].transfer_risks[0].risk == "unknown"
+    route = cards.model_view(r)["routes"][0]
+    assert route["transfer_risks"] == []
+    assert route["transfer_at"] == ["Joyce-Collingwood Station"]
+    card = cards.cards(r, "en")["routes"][0]
+    assert card["transfers"] == ["Change at Joyce-Collingwood Station, 3 min to make it"]
+    assert not any("Joyce" in line for line in card["evidence"]["lines"])
+
+
+def test_known_risks_stay_in_the_model_view():
+    route = cards.model_view(result("tight_high_risk"))["routes"][0]
+    assert [t["risk"] for t in route["transfer_risks"]] == ["high"]
